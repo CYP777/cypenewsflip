@@ -52,7 +52,7 @@ router.get("/latest", async(_req, res, next) => {
       .sort({ issueDate: -1 })
       .limit(1)
       .toArray();
-    if (!latest) return res.status(404).json({ error: "no latest issue" });
+    if (!latest) return res.status(404).json({ error: "no_issue" });
 
     res.json({
       issueDate: latest.issueDate,
