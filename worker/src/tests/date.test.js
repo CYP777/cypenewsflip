@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseThaiFileName, publishAtFor, todayInBangkok } from "./dates.js";
+import { parseThaiFileName, publishAtFor, todayInBangkok } from "../dates.js";
 
 assert.equal(parseThaiFileName("251169.pdf"), "2026-11-25");
 assert.equal(parseThaiFileName("010170.PDF"), "2027-01-01");

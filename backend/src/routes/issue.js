@@ -9,7 +9,7 @@ const ISO_MONTH = /^\d{4}-\d{2}$/;
 const PAGE_URL_TTL = Number(process.env.SIGNED_URL_TTL || 300);
 
 // ฉบับที่เผยแพร่แล้ว
-const visible = () => ({ status: "ready", publishAt: { $tle: new Date() } });
+const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
 // ฉบับทั้งหมด
 const issues = async () => (await getDB()).collection("issues");
 
@@ -57,8 +57,8 @@ router.get("/latest", async(_req, res, next) => {
     res.json({
       issueDate: latest.issueDate,
       pageCount: latest.pageCount,
-      coverThumbUrl: await signGet(li.cover.thumb, 3600),
-    })
+      coverThumbUrl: await signGet(latest.cover.thumb, 3600),
+    });
   }
   catch (e) {
     next(e);
@@ -68,14 +68,15 @@ router.get("/latest", async(_req, res, next) => {
 // GET /api/issues/:date/pages
 router.get("/:date/pages", requireMember, async (req, res, next) => {
   try {
-    const { date } = req.params();
+    const { date } = req.params;
     if (!ISO_DATE.test(date)) return res.status(400).json({ error: "invalid_date" });
 
     const issue = await (await issues())
-      .findOne({ issueDate: date, ...visible, 
-      projection: { issueDate: 1, pageCount:1, pages: 1 }
-    });
-    if (!issue) return res.status(404).json("not found")
+      .findOne(
+        { issueDate: date, ...visible() },
+        { projection: { issueDate: 1, pageCount: 1, pages: 1 } }
+      );
+    if (!issue) return res.status(404).json({ error: "not_found" });
 
     const pages = await Promise.all(
       issue.pages.map(async(page) => ({
@@ -83,7 +84,7 @@ router.get("/:date/pages", requireMember, async (req, res, next) => {
         width: page.width,
         height: page.height,
         read: await signGet(page.images.read, PAGE_URL_TTL),
-        Zoom: await signGet(page.images.zoom, PAGE_URL_TTL),
+        zoom: await signGet(page.images.zoom, PAGE_URL_TTL),
         thumb: await signGet(page.images.thumb, PAGE_URL_TTL),
       }))
     );
@@ -93,6 +94,6 @@ router.get("/:date/pages", requireMember, async (req, res, next) => {
   catch (e) {
     next(e);
   }
-})
+});
 
 export default router;
