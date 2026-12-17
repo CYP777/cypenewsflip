@@ -1,7 +1,7 @@
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
-import issuesRouter from "./routes/issues.js";
+import issuesRouter from "./routes/issue.js";
 import { connectDB } from "./db.js";
 
 const app = express();

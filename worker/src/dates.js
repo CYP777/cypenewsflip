@@ -22,6 +22,6 @@ export function publishAtFor(issueDate, hhmm = process.env.PUBLISH_TIME || "05:0
   return new Date(Date.UTC(y, m - 1, d, hh - 7, mm));
 }
 
-export function todayInThai(now = new Date()) {
+export function todayInBangkok(now = new Date()) {
   return new Date(now.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }

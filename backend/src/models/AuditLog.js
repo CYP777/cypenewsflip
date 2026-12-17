@@ -1,3 +1,6 @@
+import mongoose from "mongoose";
+const { Schema } = mongoose;
+
 const auditLogSchema = new Schema(
   {
     actor: {
