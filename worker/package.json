@@ -1,0 +1,19 @@
+{
+  "name": "enews-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "ingest": "node --env-file=.env src/index.js",
+    "check": "node --env-file=.env src/index.js check",
+    "test:dates": "node src/dates.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@aws-sdk/client-s3": "latest",
+    "@googleapis/drive": "latest",
+    "mongodb": "latest",
+    "sharp": "latest"
+  }
+}
