@@ -19,6 +19,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-pageflip": "^2.0.3",
+    "react-router": "^8.5.5",
     "shadcn": "^4.24.1",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
