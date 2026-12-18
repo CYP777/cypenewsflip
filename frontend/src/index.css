@@ -134,3 +134,8 @@
         visibility: hidden;
     }
 }
+
+/* page-flip ใส่ min-width = minWidth ของหน้าเป็น inline style; โหมดหน้าเดี่ยวใช้ minWidth สูงมาก จึงต้องปิดไว้ */
+.flipbook .stf__parent {
+    min-width: 0 !important;
+}

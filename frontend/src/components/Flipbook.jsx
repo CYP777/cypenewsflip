@@ -1,10 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import HTMLFlipBook from "react-pageflip";
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, File, GalleryHorizontal, Maximize, Minimize, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { getPageImageUrl } from "@/api";
 
-const ZOOM_SCALE = 2;
+// ระดับซูมเทียบกับขนาดพอดีจอ (1 = ไม่ซูม แสดงแบบพลิกหน้า)
+const ZOOM_LEVELS = [1, 1.5, 2, 3];
 // โหลดภาพล่วงหน้าเฉพาะหน้าที่อยู่ห่างจากหน้าปัจจุบันไม่เกินนี้ (โหมดหน้าคู่เห็นทีละ 2 หน้า)
 const PRELOAD_RANGE = 3;
 
@@ -125,7 +128,7 @@ function BookPage({ page, index, ref }) {
 }
 
 // มุมมองซูม: แสดงหน้าเดียวด้วยภาพความละเอียดสูง เลื่อนดูได้
-function ZoomView({ page }) {
+function ZoomView({ page, scale: zoom }) {
   const { fetchImage, watermark, total } = useContext(BookContext);
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
@@ -136,14 +139,14 @@ function ZoomView({ page }) {
     const container = containerRef.current;
     const draw = () => {
       const fit = Math.min(container.clientWidth / page.width, container.clientHeight / page.height);
-      const scale = fit * ZOOM_SCALE;
+      const scale = fit * zoom;
       paint(canvasRef.current, img, Math.round(page.width * scale), Math.round(page.height * scale), watermark);
     };
     draw();
     const ro = new ResizeObserver(draw);
     ro.observe(container);
     return () => ro.disconnect();
-  }, [img, page, watermark]);
+  }, [img, page, watermark, zoom]);
 
   return (
     <div ref={containerRef} className="absolute inset-0 flex overflow-auto bg-muted">
@@ -159,10 +162,79 @@ function ZoomView({ page }) {
   );
 }
 
+// แถบภาพย่อ: ใช้ thumb ที่ API เซ็นมาพร้อมรายการหน้า โหลดทันที (ไม่ lazy) เพราะ URL หมดอายุใน 5 นาที
+function ThumbnailStrip({ pages, current, hidden, onSelect }) {
+  const activeRef = useRef(null);
+  useEffect(() => {
+    if (!hidden) activeRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [current, hidden]);
+
+  return (
+    <nav aria-label="ภาพย่อทุกหน้า" className={cn("shrink-0 overflow-x-auto", hidden && "hidden")}>
+      <ol className="flex gap-2 px-1 py-1">
+        {pages.map((p, i) => (
+          <li key={p.pageNo} className="shrink-0">
+            <button
+              ref={i === current ? activeRef : undefined}
+              type="button"
+              aria-label={`ไปหน้า ${p.pageNo}`}
+              aria-current={i === current ? "page" : undefined}
+              onClick={() => onSelect(i)}
+              className={cn(
+                "block rounded-sm outline-none ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring",
+                i === current ? "ring-2 ring-primary" : "opacity-80 hover:opacity-100"
+              )}
+            >
+              <img src={p.thumb} alt="" draggable={false} referrerPolicy="no-referrer" className="h-20 w-auto bg-white" />
+              <span className="block text-center text-xs tabular-nums text-muted-foreground">{p.pageNo}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+// กระโดดไปหน้าที่พิมพ์ (เลขหน้าเริ่มที่ 1)
+function PageJump({ current, total, onJump }) {
+  const [value, setValue] = useState("");
+  const submit = (e) => {
+    e.preventDefault();
+    const n = Number(value);
+    if (Number.isInteger(n) && n >= 1 && n <= total) onJump(n - 1);
+    setValue("");
+  };
+  return (
+    <form onSubmit={submit} className="flex items-center gap-1 text-sm tabular-nums">
+      <label htmlFor="page-jump" className="sr-only">ไปที่หน้า</label>
+      <Input
+        id="page-jump"
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={total}
+        placeholder={String(current + 1)}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="h-8 w-16 text-center"
+      />
+      <span aria-hidden="true">/ {total}</span>
+      <span className="sr-only" aria-live="polite">หน้า {current + 1} จาก {total}</span>
+    </form>
+  );
+}
+
+const defaultLayout = () => (window.matchMedia("(min-width: 768px)").matches ? "double" : "single");
+
 export default function Flipbook({ issueDate, pages, viewer }) {
   const [index, setIndex] = useState(0);
-  const [zoomed, setZoomed] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState(0);
+  const [layout, setLayout] = useState(defaultLayout);
+  const [showThumbs, setShowThumbs] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const rootRef = useRef(null);
   const bookRef = useRef(null);
+  const zoomed = zoomLevel > 0;
   const cache = useRef(new Map());
 
   const fetchImage = useCallback(
@@ -194,17 +266,37 @@ export default function Flipbook({ issueDate, pages, viewer }) {
   );
 
   const go = useCallback((delta) => {
-    setZoomed(false);
+    setZoomLevel(0);
     const flip = bookRef.current?.pageFlip();
     if (!flip) return;
     if (delta > 0) flip.flipNext();
     else flip.flipPrev();
   }, []);
 
+  const jumpTo = useCallback((i) => {
+    setZoomLevel(0);
+    const flip = bookRef.current?.pageFlip();
+    if (!flip) return;
+    flip.turnToPage(i);
+    setIndex(flip.getCurrentPageIndex());
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else rootRef.current?.requestFullscreen().catch(() => {});
+  };
+  useEffect(() => {
+    const onChange = () => setFullscreen(document.fullscreenElement === rootRef.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
   useEffect(() => {
     const onKey = (e) => {
+      if (e.target instanceof HTMLInputElement) return;
       if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "Escape") setZoomLevel(0);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -214,23 +306,27 @@ export default function Flipbook({ issueDate, pages, viewer }) {
 
   return (
     <BookContext value={ctx}>
-      <div className="flex h-full flex-col gap-3">
+      <div ref={rootRef} className="flex h-full flex-col gap-2 bg-background p-1">
         <div
-          className="relative min-h-0 flex-1 select-none overflow-hidden bg-muted"
+          className="flipbook relative min-h-0 flex-1 select-none overflow-hidden bg-muted"
           onContextMenu={(e) => e.preventDefault()}
         >
+          {/* page-flip กำหนดหน้าเดี่ยว/คู่ตอนสร้างเท่านั้น จึงสร้างใหม่ (key) เมื่อเปลี่ยนโหมด แล้วเปิดที่หน้าเดิม
+              หน้าเดี่ยว: ตั้ง minWidth สูงมากให้เข้าโหมด portrait เสมอ (min-width ที่ไลบรารีใส่ถูก override ใน index.css) */}
           <HTMLFlipBook
+            key={layout}
             ref={bookRef}
+            startPage={index}
             className="h-full w-full"
             width={first.width}
             height={first.height}
             size="stretch"
-            minWidth={100}
+            minWidth={layout === "single" ? 100_000 : 100}
             maxWidth={4000}
             minHeight={100}
             maxHeight={4000}
             showCover
-            usePortrait
+            usePortrait={layout === "single"}
             drawShadow
             flippingTime={700}
             mobileScrollSupport={false}
@@ -238,16 +334,16 @@ export default function Flipbook({ issueDate, pages, viewer }) {
           >
             {bookPages}
           </HTMLFlipBook>
-          {zoomed && pages[index] && <ZoomView page={pages[index]} />}
+          {zoomed && pages[index] && <ZoomView page={pages[index]} scale={ZOOM_LEVELS[zoomLevel]} />}
         </div>
 
-        <div className="flex items-center justify-center gap-2">
+        <ThumbnailStrip pages={pages} current={index} hidden={!showThumbs} onSelect={jumpTo} />
+
+        <div role="toolbar" aria-label="เครื่องมืออ่าน" className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="outline" size="icon" aria-label="หน้าก่อนหน้า" disabled={index === 0} onClick={() => go(-1)}>
             <ChevronLeft />
           </Button>
-          <span className="min-w-20 text-center text-sm tabular-nums" aria-live="polite">
-            {index + 1} / {pages.length}
-          </span>
+          <PageJump current={index} total={pages.length} onJump={jumpTo} />
           <Button
             variant="outline"
             size="icon"
@@ -257,15 +353,64 @@ export default function Flipbook({ issueDate, pages, viewer }) {
           >
             <ChevronRight />
           </Button>
+
+          <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
+
           <Button
             variant="outline"
             size="icon"
-            aria-label={zoomed ? "ย่อ" : "ขยาย"}
-            aria-pressed={zoomed}
-            onClick={() => setZoomed((z) => !z)}
+            aria-label="ย่อ"
+            disabled={!zoomed}
+            onClick={() => setZoomLevel((z) => z - 1)}
           >
-            {zoomed ? <ZoomOut /> : <ZoomIn />}
+            <ZoomOut />
           </Button>
+          <span className="min-w-12 text-center text-sm tabular-nums" aria-live="polite">
+            {Math.round(ZOOM_LEVELS[zoomLevel] * 100)}%
+          </span>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="ขยาย"
+            disabled={zoomLevel === ZOOM_LEVELS.length - 1}
+            onClick={() => setZoomLevel((z) => z + 1)}
+          >
+            <ZoomIn />
+          </Button>
+
+          <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
+
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={layout === "single" ? "แสดงหน้าคู่" : "แสดงหน้าเดี่ยว"}
+            onClick={() => {
+              setZoomLevel(0);
+              setLayout((l) => (l === "single" ? "double" : "single"));
+            }}
+          >
+            {layout === "single" ? <BookOpen /> : <File />}
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="ภาพย่อทุกหน้า"
+            aria-pressed={showThumbs}
+            onClick={() => setShowThumbs((v) => !v)}
+          >
+            <GalleryHorizontal />
+          </Button>
+          {document.fullscreenEnabled && (
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={fullscreen ? "ออกจากเต็มจอ" : "เต็มจอ"}
+              aria-pressed={fullscreen}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <Minimize /> : <Maximize />}
+            </Button>
+          )}
         </div>
       </div>
     </BookContext>
