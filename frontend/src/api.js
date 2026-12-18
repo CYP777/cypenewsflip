@@ -1,5 +1,5 @@
 const BASE = import.meta.env.VITE_API_URL ?? "";
-// TODO: ลบเมื่อมีระบบ login จริง
+// ใช้เฉพาะตอน dev ก่อนได้ OAuth ขององค์กร (backend ปิดทางนี้บน production)
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN;
 
 async function get(path) {
@@ -16,6 +16,18 @@ async function get(path) {
   return res.json();
 }
 
+// ส่งไป login ของ OAuth องค์กร แล้วกลับมาที่หน้าเดิม
+export function redirectToLogin() {
+  const returnTo = location.pathname + location.search.replace(/[?&]login_error=[^&]*/, "");
+  location.assign(`${BASE}/api/auth/login?returnTo=${encodeURIComponent(returnTo)}`);
+}
+
+export async function logout() {
+  await fetch(`${BASE}/api/auth/logout`, { method: "POST", credentials: "include" });
+  redirectToLogin();
+}
+
+export const getMe = () => get("/api/auth/me");
 export const getLatestIssue = () => get("/api/issues/latest");
 export const getIssuePages = (date) => get(`/api/issues/${date}/pages`);
 export const getPageImageUrl = (date, pageNo, size = "read") =>
