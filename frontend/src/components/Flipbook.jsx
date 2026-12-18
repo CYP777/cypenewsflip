@@ -235,6 +235,15 @@ export default function Flipbook({ issueDate, pages, viewer }) {
   const rootRef = useRef(null);
   const bookRef = useRef(null);
   const zoomed = zoomLevel > 0;
+
+  // หน้าคู่ + showCover: หน้าปก (และหน้าท้ายถ้าเหลือหน้าเดียว) แสดงแค่ครึ่งเดียวของเล่ม
+  // เลื่อนทั้งเล่มไปครึ่งหน้าให้หน้านั้นอยู่กลางจอ; ความกว้างหน้า = min(ครึ่งกล่อง, ความสูงกล่อง × สัดส่วนหน้า)
+  const lonePage =
+    layout !== "double" ? 0 : index === 0 ? -1 : index === pages.length - 1 && pages.length % 2 === 0 ? 1 : 0;
+  const bookStyle = {
+    transform: `translateX(calc(${lonePage} * min(25cqw, ${(50 * pages[0].width) / pages[0].height}cqh)))`,
+    transition: "transform 300ms ease",
+  };
   const cache = useRef(new Map());
 
   const fetchImage = useCallback(
@@ -308,7 +317,7 @@ export default function Flipbook({ issueDate, pages, viewer }) {
     <BookContext value={ctx}>
       <div ref={rootRef} className="flex h-full flex-col gap-2 bg-background p-1">
         <div
-          className="flipbook relative min-h-0 flex-1 select-none overflow-hidden bg-muted"
+          className="flipbook relative min-h-0 flex-1 select-none overflow-hidden bg-muted [container-type:size]"
           onContextMenu={(e) => e.preventDefault()}
         >
           {/* page-flip กำหนดหน้าเดี่ยว/คู่ตอนสร้างเท่านั้น จึงสร้างใหม่ (key) เมื่อเปลี่ยนโหมด แล้วเปิดที่หน้าเดิม
@@ -318,6 +327,7 @@ export default function Flipbook({ issueDate, pages, viewer }) {
             ref={bookRef}
             startPage={index}
             className="h-full w-full"
+            style={bookStyle}
             width={first.width}
             height={first.height}
             size="stretch"
