@@ -18,7 +18,7 @@
 | Frontend | Node.js + React.js + JavaScript | |
 | Backend | Express.js  | |
 | Database | MongoDBAtlas | |
-| Flipbook | PDF.js + stPageFlip | |
-| UI Components | ReUI + shadcn/ui | |
+| Flipbook | react-pageflip (StPageFlip) | worker แปลง PDF เป็นภาพ WebP ล่วงหน้า |
+| UI Components | shadcn/ui + Base UI | |
 | Build Tools | Vite | |
 | CSS | Tailwind CSS 4 | |
