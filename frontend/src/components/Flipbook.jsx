@@ -10,6 +10,8 @@ import { getPageImageUrl } from "@/api";
 const ZOOM_LEVELS = [1, 1.5, 2, 3];
 // โหลดภาพล่วงหน้าเฉพาะหน้าที่อยู่ห่างจากหน้าปัจจุบันไม่เกินนี้ (โหมดหน้าคู่เห็นทีละ 2 หน้า)
 const PRELOAD_RANGE = 3;
+// ความสูงเล่มเป็น % ของกล่อง ที่เหลือเผื่อให้มุมกระดาษที่ม้วนตอนพลิก
+const BOOK_HEIGHT = 88;
 
 // โหลดภาพจาก signed URL โดยไม่ใส่ crossOrigin: canvas จะถูก taint
 // ทำให้ toDataURL/getImageData ดึงภาพออกจาก canvas ไม่ได้
@@ -84,6 +86,13 @@ function StatusText({ status }) {
 }
 
 const BookContext = createContext(null);
+
+// หน้าว่างคู่กับปก/หน้าท้ายในโหมดหน้าคู่ ให้ทุกคู่เป็นหน้าคู่ธรรมดา
+// (showCover ของ page-flip รองรับเฉพาะปกแข็ง: ปกอ่อนพลิกกลับแล้วหน้าเดิมค้างอยู่ใต้ปก)
+// ต้องทึบสีเดียวกับพื้นหลัง: ระหว่างพลิก ไลบรารีวาดหน้านี้ทับหน้าเดิมที่กำลังถูกเปิดออก ถ้าโปร่งใสจะเห็นหน้าเดิมทะลุ
+function BlankPage({ ref }) {
+  return <div ref={ref} className="bg-muted" aria-hidden="true" />;
+}
 
 // หน้าหนึ่งของ flipbook: react-pageflip ส่ง ref มาและกำหนดขนาด div ให้เอง
 function BookPage({ page, index, ref }) {
@@ -234,14 +243,20 @@ export default function Flipbook({ issueDate, pages, viewer }) {
   const [fullscreen, setFullscreen] = useState(false);
   const rootRef = useRef(null);
   const bookRef = useRef(null);
+  const stageRef = useRef(null);
   const zoomed = zoomLevel > 0;
 
-  // หน้าคู่ + showCover: หน้าปก (และหน้าท้ายถ้าเหลือหน้าเดียว) แสดงแค่ครึ่งเดียวของเล่ม
-  // เลื่อนทั้งเล่มไปครึ่งหน้าให้หน้านั้นอยู่กลางจอ; ความกว้างหน้า = min(ครึ่งกล่อง, ความสูงกล่อง × สัดส่วนหน้า)
+  // กล่องของ page-flip พอดีขนาดเล่ม (หน้าคู่กว้าง 2 หน้า; ขนาดหน้า = min(กว้างกล่อง, สูงกล่อง × สัดส่วนหน้า))
+  // และเตี้ยกว่ากล่องนอก เผื่อที่ว่างบน-ล่างให้มุมกระดาษที่ม้วนขึ้นตอนพลิกไม่ถูกขอบกล่องตัด
+  const ratio = pages[0].width / pages[0].height;
+  const spread = layout === "double" ? 2 : 1;
+  // หน้าคู่: หน้าปก (และหน้าท้ายถ้าเหลือหน้าเดียว) อยู่คู่กับหน้าว่าง เลื่อนเล่มไปครึ่งหน้าให้หน้านั้นอยู่กลางจอ
   const lonePage =
     layout !== "double" ? 0 : index === 0 ? -1 : index === pages.length - 1 && pages.length % 2 === 0 ? 1 : 0;
   const bookStyle = {
-    transform: `translateX(calc(${lonePage} * min(25cqw, ${(50 * pages[0].width) / pages[0].height}cqh)))`,
+    width: `min(100cqw, ${BOOK_HEIGHT * spread * ratio}cqh)`,
+    aspectRatio: spread * ratio,
+    transform: `translateX(calc(${lonePage} * min(25cqw, ${(BOOK_HEIGHT / 2) * ratio}cqh)))`,
     transition: "transform 300ms ease",
   };
   const cache = useRef(new Map());
@@ -269,9 +284,16 @@ export default function Flipbook({ issueDate, pages, viewer }) {
 
   // children ต้องคงเดิม ถ้าเปลี่ยน react-pageflip จะสร้างหน้าใหม่ทั้งเล่ม
   // ข้อมูลที่เปลี่ยนบ่อย (หน้าปัจจุบัน) ส่งผ่าน context แทน
-  const bookPages = useMemo(
-    () => pages.map((p, i) => <BookPage key={p.pageNo} page={p} index={i} />),
-    [pages]
+  // หน้าคู่มีหน้าว่างนำหน้าปก (และปิดท้ายถ้าจำนวนหน้าคู่): ลำดับหน้าใน page-flip = ลำดับจริง + offset
+  const offset = layout === "double" ? 1 : 0;
+  const bookPages = useMemo(() => {
+    const list = pages.map((p, i) => <BookPage key={p.pageNo} page={p} index={i} />);
+    if (layout !== "double") return list;
+    return [<BlankPage key="blank-start" />, ...list, ...(pages.length % 2 === 0 ? [<BlankPage key="blank-end" />] : [])];
+  }, [pages, layout]);
+  const toPageIndex = useCallback(
+    (bookIndex) => Math.min(pages.length - 1, Math.max(0, bookIndex - offset)),
+    [pages.length, offset]
   );
 
   const go = useCallback((delta) => {
@@ -282,13 +304,16 @@ export default function Flipbook({ issueDate, pages, viewer }) {
     else flip.flipPrev();
   }, []);
 
-  const jumpTo = useCallback((i) => {
-    setZoomLevel(0);
-    const flip = bookRef.current?.pageFlip();
-    if (!flip) return;
-    flip.turnToPage(i);
-    setIndex(flip.getCurrentPageIndex());
-  }, []);
+  const jumpTo = useCallback(
+    (i) => {
+      setZoomLevel(0);
+      const flip = bookRef.current?.pageFlip();
+      if (!flip) return;
+      flip.turnToPage(i + offset);
+      setIndex(toPageIndex(flip.getCurrentPageIndex()));
+    },
+    [offset, toPageIndex]
+  );
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen();
@@ -298,6 +323,14 @@ export default function Flipbook({ issueDate, pages, viewer }) {
     const onChange = () => setFullscreen(document.fullscreenElement === rootRef.current);
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  // page-flip คำนวณขนาดเล่มใหม่เฉพาะตอน window resize ซึ่งตอนเข้า/ออกเต็มจอเกิดก่อนกล่องได้ขนาดจริง
+  // เล่มจึงค้างขนาดเดิมชิดด้านบน: ดูขนาดกล่องเองแล้วสั่งคำนวณใหม่แบบเดียวกับที่ไลบรารีทำตอน resize
+  useEffect(() => {
+    const ro = new ResizeObserver(() => bookRef.current?.pageFlip()?.getRender().update());
+    ro.observe(stageRef.current);
+    return () => ro.disconnect();
   }, []);
 
   useEffect(() => {
@@ -317,33 +350,38 @@ export default function Flipbook({ issueDate, pages, viewer }) {
     <BookContext value={ctx}>
       <div ref={rootRef} className="flex h-full flex-col gap-2 bg-background p-1">
         <div
-          className="flipbook relative min-h-0 flex-1 select-none overflow-hidden bg-muted [container-type:size]"
+          ref={stageRef}
+          className="flipbook relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden bg-muted [container-type:size]"
           onContextMenu={(e) => e.preventDefault()}
         >
           {/* page-flip กำหนดหน้าเดี่ยว/คู่ตอนสร้างเท่านั้น จึงสร้างใหม่ (key) เมื่อเปลี่ยนโหมด แล้วเปิดที่หน้าเดิม
               หน้าเดี่ยว: ตั้ง minWidth สูงมากให้เข้าโหมด portrait เสมอ (min-width ที่ไลบรารีใส่ถูก override ใน index.css) */}
-          <HTMLFlipBook
-            key={layout}
-            ref={bookRef}
-            startPage={index}
-            className="h-full w-full"
-            style={bookStyle}
-            width={first.width}
-            height={first.height}
-            size="stretch"
-            minWidth={layout === "single" ? 100_000 : 100}
-            maxWidth={4000}
-            minHeight={100}
-            maxHeight={4000}
-            showCover
-            usePortrait={layout === "single"}
-            drawShadow
-            flippingTime={700}
-            mobileScrollSupport={false}
-            onFlip={(e) => setIndex(e.data)}
-          >
-            {bookPages}
-          </HTMLFlipBook>
+          <div className="flex-none" style={bookStyle}>
+            <HTMLFlipBook
+              key={layout}
+              ref={bookRef}
+              startPage={index + offset}
+              className="h-full w-full"
+              width={first.width}
+              height={first.height}
+              size="stretch"
+              minWidth={layout === "single" ? 100_000 : 100}
+              maxWidth={4000}
+              minHeight={100}
+              maxHeight={4000}
+              usePortrait={layout === "single"}
+              drawShadow
+              // แสงเงาตั้งต้น (1) เข้มจนเป็นแถบพาดทั้งหน้าตอนพลิก
+              maxShadowOpacity={0.4}
+              // ไม่พับมุมเองตอนเอาเมาส์ชี้ใกล้มุมหน้า: ดูเหมือนบั๊ก และค้างอยู่ถ้าเมาส์ออกจากหน้าต่างไป (คลิก/ลาก/ปุ่ม ยังพลิกได้)
+              showPageCorners={false}
+              flippingTime={700}
+              mobileScrollSupport={false}
+              onFlip={(e) => setIndex(toPageIndex(e.data))}
+            >
+              {bookPages}
+            </HTMLFlipBook>
+          </div>
           {zoomed && pages[index] && <ZoomView page={pages[index]} scale={ZOOM_LEVELS[zoomLevel]} />}
         </div>
 
