@@ -4,6 +4,8 @@ const { Schema } = mongoose;
 const sessionSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    // เก็บเฉพาะ sha256 ของ token ใน cookie
+    tokenHash: { type: String, required: true, unique: true },
     deviceId: { type: String, required: true },
     ip: String,
     userAgent: String,

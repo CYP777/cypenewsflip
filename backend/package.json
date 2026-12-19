@@ -14,9 +14,11 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1192.0",
     "@aws-sdk/s3-request-presigner": "^3.1192.0",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "helmet": "^9.0.0",
-    "mongoose": "^9.13.6"
+    "mongoose": "^9.13.6",
+    "openid-client": "^6.9.1"
   }
 }

@@ -1,11 +1,15 @@
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
+import cookieParser from "cookie-parser";
+import authRouter from "./routes/auth.js";
 import issuesRouter from "./routes/issue.js";
 import { connectDB } from "./db.js";
 
 const app = express();
 app.disable("x-powered-by");
+// Cloud Run อยู่หลัง proxy ให้ req.ip เป็น IP จริงของผู้ใช้
+app.set("trust proxy", 1);
 app.use(helmet());
 app.use(
   cors({
@@ -14,8 +18,10 @@ app.use(
   })
 );
 app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
+app.use("/api/auth", authRouter);
 app.use("/api/issues", issuesRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "not_found" }));

@@ -10,8 +10,3 @@ export async function connectDB() {
   }
   return connecting;
 }
-
-export async function getDB() {
-  await connectDB();
-  return mongoose.connection.db;
-}
