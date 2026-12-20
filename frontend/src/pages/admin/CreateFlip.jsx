@@ -1,33 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
+  AlertCircle,
   ArrowDown,
-  ArrowDownAZ,
+  ArrowLeft,
   ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Cloud,
   FileText,
-  GripVertical,
   Laptop,
   Loader2,
-  Plus,
+  Menu,
+  RotateCw,
   Smartphone,
   Tablet,
-  Upload,
-  X,
+  Trash2,
 } from "lucide-react";
 import EditorSidebar from "@/components/admin/EditorSidebar";
 import { SECTIONS } from "@/components/admin/sections";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { createUpload, listAdminIssues, putFile, submitUpload } from "@/api";
+import { listAdminIssues, mergeUpload, putFile, requestUploadUrl } from "@/api";
+import { inspectPdf } from "@/lib/pdfInfo";
 import { cn } from "@/lib/utils";
 
-// ตรงกับที่ backend รับ (routes/admin.js): PDF + รูปภาพ ไม่เกิน 50 ไฟล์ รวมไม่เกิน 100MB, worker จำกัด 200 หน้ารวม
+// ตรงกับที่ backend รับ (routes/admin.js) และ worker (จำนวนหน้ารวมไม่เกิน 200)
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
 const MAX_FILES = 50;
+const MAX_PAGES = 200;
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp";
 const TYPE_BY_EXT = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
 const typeOf = (name) => TYPE_BY_EXT[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()];
@@ -47,23 +49,154 @@ const DEVICES = [
 
 const fieldClass = "border-brand/25 focus-visible:border-brand focus-visible:ring-brand/20";
 
-const formatSize = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+const formatSize = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)}MB`;
 // 05:00 ของวันที่ฉบับ ในรูปแบบของ <input type="datetime-local">
 const defaultPublishAt = (date) => (date ? `${date}T05:00` : "");
 
-const SUBMIT_ERRORS = {
-  upload_in_progress: "ฉบับวันนี้กำลังประมวลผลอยู่ รอให้เสร็จก่อนแล้วค่อยอัปโหลดใหม่",
+const ERRORS = {
+  upload_in_progress: "ฉบับวันนี้กำลังประมวลผลอยู่ รอให้เสร็จก่อนแล้วค่อยรวมใหม่",
   too_large: "ไฟล์รวมกันใหญ่เกิน 100MB",
-  too_many_files: `อัปโหลดได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`,
+  too_many_files: `รวมได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`,
   invalid_file: "มีไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF และรูปภาพ JPG, PNG, WebP)",
   invalid_date: "วันที่ฉบับไม่ถูกต้อง",
   invalid_publish_at: "เวลาเผยแพร่ไม่ถูกต้อง",
-  file_missing: "ไฟล์ขึ้นที่เก็บไม่ครบ กรุณาลองใหม่",
-  put_failed: "อัปโหลดไฟล์ขึ้นที่เก็บไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่",
-  forbidden: "บัญชีนี้ไม่มีสิทธิ์สร้างฉบับ",
+  file_missing: "มีไฟล์ที่ยังขึ้นที่เก็บไม่ครบ ลองลบแล้วอัปโหลดไฟล์นั้นใหม่",
+  put_failed: "อัปโหลดไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่",
+  forbidden: "บัญชีนี้ไม่มีสิทธิ์อัปโหลด",
 };
+const errorText = (e, fallback) => ERRORS[e?.message] ?? fallback;
 
 let nextId = 0;
+
+// ---------- คิวอัปโหลด: ไฟล์ขึ้น R2 ทันทีทีละไฟล์ตั้งแต่ตอนเพิ่ม ----------
+// สถานะไฟล์: queued -> uploading -> done | failed
+function useUploadQueue() {
+  const [items, setItems] = useState([]);
+  // สำเนาล่าสุดไว้ให้ pump อ่านได้ทันที (ไม่ต้องรอ render)
+  const ref = useRef([]);
+  const controllers = useRef(new Map());
+  const running = useRef(false);
+
+  const update = useCallback((fn) => {
+    ref.current = fn(ref.current);
+    setItems(ref.current);
+  }, []);
+  const patch = useCallback(
+    (id, p) => update((list) => list.map((it) => (it.id === id ? { ...it, ...p } : it))),
+    [update]
+  );
+
+  const uploadOne = useCallback(
+    async (it) => {
+      const ctrl = new AbortController();
+      controllers.current.set(it.id, ctrl);
+      patch(it.id, { status: "uploading", progress: 0, error: null });
+      try {
+        const { key, putUrl } = await requestUploadUrl({ name: it.file.name, size: it.file.size, type: it.type });
+        await putFile(putUrl, it.file, it.type, {
+          signal: ctrl.signal,
+          onProgress: (progress) => patch(it.id, { progress }),
+        });
+        patch(it.id, { status: "done", progress: 1, key });
+      } catch (e) {
+        if (e.name !== "AbortError") patch(it.id, { status: "failed", error: errorText(e, "อัปโหลดไม่สำเร็จ") });
+      } finally {
+        controllers.current.delete(it.id);
+      }
+    },
+    [patch]
+  );
+
+  // อัปทีละไฟล์ตามลำดับจนไม่มีไฟล์รอคิว (ไม่ยิงพร้อมกันหลายสิบไฟล์บนเน็ตมือถือ)
+  const pump = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    try {
+      for (let it; (it = ref.current.find((x) => x.status === "queued")); ) await uploadOne(it);
+    } finally {
+      running.current = false;
+    }
+  }, [uploadOne]);
+
+  const add = useCallback(
+    (files) => {
+      const added = files.map((file) => {
+        const type = typeOf(file.name);
+        const isPdf = type === "application/pdf";
+        return {
+          id: nextId++,
+          file,
+          type,
+          preview: isPdf ? null : URL.createObjectURL(file),
+          pages: isPdf ? null : 1,
+          status: "queued",
+          progress: 0,
+          key: null,
+          error: null,
+          invalid: false,
+        };
+      });
+      update((list) => [...list, ...added]);
+      pump();
+
+      // อ่านจำนวนหน้า + ภาพย่อของ PDF คู่ขนานกับการอัปโหลด; อ่านไม่ได้ = ไฟล์ใช้ไม่ได้ ยกเลิกการอัปโหลด
+      for (const it of added.filter((x) => x.type === "application/pdf")) {
+        inspectPdf(it.file)
+          .then(({ pages, thumb }) => {
+            if (!ref.current.some((x) => x.id === it.id)) return thumb && URL.revokeObjectURL(thumb);
+            patch(it.id, { pages, preview: thumb });
+          })
+          .catch((e) => {
+            controllers.current.get(it.id)?.abort();
+            patch(it.id, { status: "failed", invalid: true, error: e.message });
+          });
+      }
+    },
+    [update, patch, pump]
+  );
+
+  const remove = useCallback(
+    (id) => {
+      controllers.current.get(id)?.abort();
+      const it = ref.current.find((x) => x.id === id);
+      if (it?.preview) URL.revokeObjectURL(it.preview);
+      update((list) => list.filter((x) => x.id !== id));
+    },
+    [update]
+  );
+
+  const retry = useCallback(
+    (id) => {
+      patch(id, { status: "queued", progress: 0, error: null });
+      pump();
+    },
+    [patch, pump]
+  );
+
+  const move = useCallback(
+    (from, to) =>
+      update((list) => {
+        if (to < 0 || to >= list.length || from === to) return list;
+        const next = [...list];
+        next.splice(to, 0, next.splice(from, 1)[0]);
+        return next;
+      }),
+    [update]
+  );
+
+  const sortByName = useCallback(() => update((list) => [...list].sort(byName)), [update]);
+
+  // ออกจากหน้า: ยกเลิกที่ค้างและคืน object URL
+  useEffect(
+    () => () => {
+      controllers.current.forEach((c) => c.abort());
+      ref.current.forEach((it) => it.preview && URL.revokeObjectURL(it.preview));
+    },
+    []
+  );
+
+  return { items, add, remove, retry, move, sortByName };
+}
 
 export default function CreateFlip() {
   const navigate = useNavigate();
@@ -78,11 +211,9 @@ export default function CreateFlip() {
     keywords: "",
     category: "",
   });
-  const [items, setItems] = useState([]);
-  // null = ยังไม่ส่ง, { loaded, total } = กำลังอัปโหลด, "submitting" = ไฟล์ขึ้นครบ กำลังส่งให้ worker
-  const [progress, setProgress] = useState(null);
-  const [submitError, setSubmitError] = useState("");
-  const busy = progress !== null;
+  const queue = useUploadQueue();
+  const [merging, setMerging] = useState(false);
+  const [mergeError, setMergeError] = useState("");
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const setIssueDate = (e) => {
@@ -97,18 +228,37 @@ export default function CreateFlip() {
   const sectionLabel =
     SECTIONS.flatMap((s) => [s, ...(s.children ?? [])]).find((s) => s.id === section)?.label ?? "";
 
-  // คืน object URL ของภาพตัวอย่างเมื่อออกจากหน้า
-  const itemsRef = useRef(items);
+  const { items } = queue;
+  const uploading = items.some((it) => it.status === "queued" || it.status === "uploading");
+  const totalPages = items.reduce((n, it) => n + (it.pages ?? 0), 0);
+
+  // เตือนก่อนปิดหน้าระหว่างอัปโหลด
   useEffect(() => {
-    itemsRef.current = items;
-  }, [items]);
-  useEffect(() => () => itemsRef.current.forEach((it) => it.preview && URL.revokeObjectURL(it.preview)), []);
+    if (!uploading) return;
+    const onBeforeUnload = (e) => e.preventDefault();
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [uploading]);
 
-  const canSubmit = form.issueDate && items.length > 0 && !busy;
+  // เหตุที่ยังกดรวมไม่ได้ (แสดงใต้ปุ่ม)
+  const blocker = !items.length
+    ? "เพิ่มไฟล์อย่างน้อย 1 ไฟล์"
+    : items.some((it) => it.status === "failed")
+      ? "มีไฟล์ที่อัปโหลดไม่สำเร็จ ลองใหม่หรือลบออกก่อน"
+      : uploading
+        ? `รออัปโหลดอีก ${items.filter((it) => it.status !== "done").length} ไฟล์`
+        : items.some((it) => it.pages === null)
+          ? "กำลังอ่านจำนวนหน้าของไฟล์ PDF…"
+          : totalPages > MAX_PAGES
+            ? `จำนวนหน้ารวม ${totalPages} หน้า เกิน ${MAX_PAGES} หน้า`
+            : !form.issueDate
+              ? "เลือกวันที่ฉบับในแผงข้อมูลหนังสือ"
+              : null;
 
-  const submit = async () => {
-    if (!canSubmit) return;
-    setSubmitError("");
+  const merge = async () => {
+    if (blocker || merging) return;
+    setMergeError("");
+    setMerging(true);
     try {
       const month = form.issueDate.slice(0, 7);
       const exists = (await listAdminIssues(month)).some((it) => it.issueDate === form.issueDate);
@@ -117,29 +267,17 @@ export default function CreateFlip() {
         !confirm(`มีฉบับวันที่ ${form.issueDate} อยู่แล้ว ต้องการแทนที่ด้วยไฟล์ชุดนี้หรือไม่? ฉบับเดิมจะเก็บไว้เป็นประวัติ`)
       )
         return;
-
-      const total = items.reduce((n, it) => n + it.file.size, 0);
-      setProgress({ loaded: 0, total });
-      const { id, files } = await createUpload({
+      await mergeUpload({
         issueDate: form.issueDate,
         publishAt: form.publishAt ? new Date(form.publishAt).toISOString() : undefined,
         issueTitle: form.title.trim() || undefined,
-        files: items.map((it) => ({ name: it.file.name, size: it.file.size, type: it.type })),
+        files: items.map((it) => ({ key: it.key, name: it.file.name, size: it.file.size, type: it.type })),
       });
-
-      // อัปทีละไฟล์ตามลำดับ (ไม่ยิงพร้อมกันหลายสิบไฟล์บนเน็ตมือถือ)
-      let done = 0;
-      for (const [i, it] of items.entries()) {
-        await putFile(files[i].putUrl, it.file, it.type, (loaded) => setProgress({ loaded: done + loaded, total }));
-        done += it.file.size;
-      }
-
-      setProgress("submitting");
-      await submitUpload(id);
       navigate(`/admin?month=${month}`);
     } catch (e) {
-      setSubmitError(SUBMIT_ERRORS[e.message] ?? "สร้างฉบับไม่สำเร็จ กรุณาลองใหม่");
-      setProgress(null);
+      setMergeError(errorText(e, "รวมไฟล์ไม่สำเร็จ กรุณาลองใหม่"));
+    } finally {
+      setMerging(false);
     }
   };
 
@@ -148,25 +286,14 @@ export default function CreateFlip() {
       <EditorSidebar active={section} onSelect={setSection} />
 
       <div className="flex min-w-0 flex-1 flex-col gap-6">
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-          <span />
-          <DeviceToggle value={device} onChange={setDevice} />
-          <div className="flex justify-end">
-            <SubmitButton disabled={!canSubmit} progress={progress} onClick={submit} />
-          </div>
-        </div>
-        {submitError && (
-          <p role="alert" className="-mt-4 text-center text-sm text-destructive">
-            {submitError}
-          </p>
-        )}
+        <DeviceToggle value={device} onChange={setDevice} />
 
         <div className="flex min-h-0 flex-1 gap-5">
           {panelOpen && (
             <section className="w-80 shrink-0 overflow-y-auto rounded-2xl border border-brand/40 p-6">
               <h1 className="mb-5 text-xl font-medium">{sectionLabel}</h1>
               {section === "info" ? (
-                <BookInfoForm form={form} set={set} setIssueDate={setIssueDate} disabled={busy} />
+                <BookInfoForm form={form} set={set} setIssueDate={setIssueDate} disabled={merging} />
               ) : (
                 <p className="text-sm text-muted-foreground">ส่วนนี้ยังไม่พร้อมใช้งาน</p>
               )}
@@ -183,30 +310,17 @@ export default function CreateFlip() {
               {panelOpen ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
             </button>
             <UploadArea
-              items={items}
-              setItems={setItems}
-              disabled={busy}
+              queue={queue}
+              totalPages={totalPages}
+              disabled={merging}
               deviceWidth={DEVICES.find((d) => d.id === device).width}
+              merge={{ onClick: merge, busy: merging, blocker, error: mergeError }}
+              onBack={() => navigate("/admin")}
             />
           </div>
         </div>
       </div>
     </div>
-  );
-}
-
-function SubmitButton({ disabled, progress, onClick }) {
-  const label =
-    progress === null
-      ? "สร้างฉบับ"
-      : progress === "submitting"
-        ? "กำลังส่งให้ระบบแปลงไฟล์…"
-        : `กำลังอัปโหลด ${Math.floor((progress.loaded / progress.total) * 100)}%`;
-  return (
-    <Button onClick={onClick} disabled={disabled} className="bg-brand text-white hover:bg-brand/90">
-      {progress === null ? <Upload /> : <Loader2 className="animate-spin" />}
-      <span aria-live="polite">{label}</span>
-    </Button>
   );
 }
 
@@ -314,24 +428,32 @@ function Field({ label, htmlFor, hint, required, children }) {
 // ---------- รายการไฟล์ ----------
 
 const REORDER_TYPE = "application/x-cypflip-index";
+const TABS = [
+  { id: "all", label: "ไฟล์ทั้งหมด", match: () => true },
+  { id: "uploading", label: "กำลังอัปโหลด", match: (it) => it.status === "queued" || it.status === "uploading" },
+  { id: "failed", label: "ล้มเหลว", match: (it) => it.status === "failed" },
+];
 
-function UploadArea({ items, setItems, disabled, deviceWidth }) {
+function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack }) {
+  const { items, add, remove, retry, move, sortByName } = queue;
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
+  const [tab, setTab] = useState("all");
   const totalSize = items.reduce((n, it) => n + it.file.size, 0);
+  const visible = items.filter(TABS.find((t) => t.id === tab).match);
 
   // ไฟล์ชุดใหม่เรียงตามชื่อแล้วต่อท้ายรายการเดิม (ไม่ทำลายลำดับที่จัดไว้แล้ว)
-  const add = (fileList) => {
+  const pick = (fileList) => {
     const files = [...fileList];
     if (!files.length) return;
-    const bad = files.filter((f) => !typeOf(f.name));
-    const ok = files.filter((f) => typeOf(f.name));
     const problems = [];
+    const bad = files.filter((f) => !typeOf(f.name));
     if (bad.length) problems.push(`ข้าม ${bad.length} ไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF, JPG, PNG, WebP)`);
 
     const room = MAX_FILES - items.length;
-    if (ok.length > room) problems.push(`อัปโหลดได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`);
+    const ok = files.filter((f) => typeOf(f.name)).sort((a, b) => collator.compare(a.name, b.name));
+    if (ok.length > room) problems.push(`รวมได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`);
     const accepted = [];
     let size = totalSize;
     for (const f of ok.slice(0, Math.max(room, 0))) {
@@ -340,28 +462,14 @@ function UploadArea({ items, setItems, disabled, deviceWidth }) {
         continue;
       }
       size += f.size;
-      const type = typeOf(f.name);
-      accepted.push({ id: nextId++, file: f, type, preview: type.startsWith("image/") ? URL.createObjectURL(f) : null });
+      accepted.push(f);
     }
     setError(problems.join(" · "));
-    if (accepted.length) setItems((list) => [...list, ...accepted.sort(byName)]);
+    if (accepted.length) add(accepted);
   };
 
-  const remove = (id) =>
-    setItems((list) => {
-      const it = list.find((x) => x.id === id);
-      if (it?.preview) URL.revokeObjectURL(it.preview);
-      return list.filter((x) => x.id !== id);
-    });
-  const move = (from, to) =>
-    setItems((list) => {
-      if (to < 0 || to >= list.length || from === to) return list;
-      const next = [...list];
-      next.splice(to, 0, next.splice(from, 1)[0]);
-      return next;
-    });
-
   const isFileDrag = (e) => e.dataTransfer.types.includes("Files");
+  const openPicker = () => inputRef.current?.click();
 
   return (
     <div
@@ -377,11 +485,13 @@ function UploadArea({ items, setItems, disabled, deviceWidth }) {
         if (disabled || !isFileDrag(e)) return;
         e.preventDefault();
         setDragging(false);
-        add(e.dataTransfer.files);
+        pick(e.dataTransfer.files);
       }}
       className={cn(
-        "flex h-full flex-col items-center gap-2 overflow-y-auto rounded-2xl border-2 border-dashed border-brand/70 p-6 text-center transition-colors",
-        items.length === 0 && "justify-center",
+        "flex h-full flex-col rounded-2xl transition-colors",
+        items.length === 0
+          ? "items-center justify-center gap-2 border-2 border-dashed border-brand/70 p-6 text-center"
+          : "border bg-background p-6",
         dragging && "border-brand bg-brand-soft",
       )}
     >
@@ -392,7 +502,7 @@ function UploadArea({ items, setItems, disabled, deviceWidth }) {
         multiple
         hidden
         onChange={(e) => {
-          add(e.target.files);
+          pick(e.target.files);
           e.target.value = "";
         }}
       />
@@ -404,136 +514,211 @@ function UploadArea({ items, setItems, disabled, deviceWidth }) {
           <p className="text-xs text-muted-foreground">
             PDF หรือรูปภาพ (JPG, PNG, WebP) หลายไฟล์ได้ รวมไม่เกิน 100MB
             <br />
-            และจำนวนหน้ารวมไม่เกิน 200 หน้าต่อ 1 ฉบับ
+            และจำนวนหน้ารวมไม่เกิน {MAX_PAGES} หน้าต่อ 1 ฉบับ
           </p>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => inputRef.current?.click()}
+            onClick={openPicker}
             className="mt-1 border-brand/50 text-brand hover:bg-brand-soft hover:text-brand"
           >
             อัปโหลดไฟล์
           </Button>
         </>
       ) : (
-        <div className={cn("flex w-full flex-col gap-3 text-left", deviceWidth)}>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="mr-auto text-sm">
-              <span className="font-medium">{items.length} ไฟล์</span>
-              <span className="text-muted-foreground"> · {formatSize(totalSize)} / 100 MB</span>
-            </p>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={disabled}
-              onClick={() => setItems((list) => [...list].sort(byName))}
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
             >
-              <ArrowDownAZ />
-              เรียงตามชื่อ
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={disabled || items.length >= MAX_FILES}
-              onClick={() => inputRef.current?.click()}
-              className="border-brand/50 text-brand hover:bg-brand-soft hover:text-brand"
-            >
-              <Plus />
-              เพิ่มไฟล์
-            </Button>
+              <ArrowLeft className="size-4" />
+              กลับ
+            </button>
+            <span className="h-4 w-px bg-border" aria-hidden="true" />
+            <div role="tablist" aria-label="กรองไฟล์" className="flex gap-3">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  onClick={() => setTab(t.id)}
+                  className={cn(
+                    "text-sm text-muted-foreground hover:text-foreground",
+                    tab === t.id && "font-medium text-brand hover:text-brand",
+                  )}
+                >
+                  {t.label} ({items.filter(t.match).length})
+                </button>
+              ))}
+            </div>
+            <div className="ml-auto flex gap-2">
+              <Button
+                onClick={openPicker}
+                disabled={disabled || items.length >= MAX_FILES}
+                className="bg-brand text-white hover:bg-brand/90"
+              >
+                อัปโหลดไฟล์
+              </Button>
+              <Button variant="secondary" onClick={sortByName} disabled={disabled}>
+                เรียงอัตโนมัติ
+              </Button>
+            </div>
           </div>
-          <p className="text-xs text-muted-foreground">
-            ระบบจะเรียงหน้าตามลำดับนี้ ลากเพื่อย้าย หรือใช้ปุ่มลูกศร ไฟล์ PDF หลายหน้านับต่อกันทั้งไฟล์
+
+          <p className="mt-3 text-xs text-muted-foreground">
+            {items.length} ไฟล์ · {totalPages} หน้า · {formatSize(totalSize)} จาก 100MB · ลากหรือกดลูกศรเพื่อจัดลำดับหน้า
           </p>
-          <ol className="flex flex-col gap-2">
-            {items.map((it, i) => (
-              <FileRow
-                key={it.id}
-                item={it}
-                index={i}
-                count={items.length}
-                disabled={disabled}
-                onMove={move}
-                onRemove={remove}
-              />
-            ))}
+          {error && (
+            <p role="alert" className="mt-1 text-xs text-destructive">
+              {error}
+            </p>
+          )}
+
+          <ol className={cn("mt-3 flex min-h-0 w-full flex-1 flex-col gap-2 self-center overflow-y-auto", deviceWidth)}>
+            {visible.map((it) => {
+              const index = items.indexOf(it);
+              return (
+                <FileRow
+                  key={it.id}
+                  item={it}
+                  index={index}
+                  count={items.length}
+                  // จัดลำดับได้เฉพาะตอนดูไฟล์ทั้งหมด (ลำดับในแท็บกรองไม่ใช่ลำดับจริง)
+                  reorderable={!disabled && tab === "all"}
+                  disabled={disabled}
+                  onMove={move}
+                  onRemove={remove}
+                  onRetry={retry}
+                />
+              );
+            })}
+            {visible.length === 0 && <li className="py-6 text-center text-sm text-muted-foreground">ไม่มีไฟล์</li>}
           </ol>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
+
+          <div className="mt-4 flex flex-col items-center gap-2">
+            <Button
+              onClick={merge.onClick}
+              disabled={Boolean(merge.blocker) || merge.busy}
+              className="h-auto min-h-12 rounded-full bg-brand px-10 py-2 text-base text-white hover:bg-brand/90"
+            >
+              {merge.busy && <Loader2 className="animate-spin" />}
+              รวมไฟล์และแปลงเป็น Flipbook
+            </Button>
+            <p aria-live="polite" className={cn("text-xs text-muted-foreground", merge.error && "text-destructive")}>
+              {merge.error || merge.blocker || "ไฟล์จะถูกรวมตามลำดับในรายการ แล้วแปลงเป็นฉบับใหม่"}
+            </p>
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-function FileRow({ item, index, count, disabled, onMove, onRemove }) {
+function FileRow({ item, index, count, reorderable, disabled, onMove, onRemove, onRetry }) {
   const [over, setOver] = useState(false);
-  const { file } = item;
+  const { file, status } = item;
 
   return (
     <li
-      draggable={!disabled}
+      draggable={reorderable}
       onDragStart={(e) => {
         e.dataTransfer.setData(REORDER_TYPE, String(index));
         e.dataTransfer.effectAllowed = "move";
       }}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes(REORDER_TYPE)) return;
+        if (!reorderable || !e.dataTransfer.types.includes(REORDER_TYPE)) return;
         e.preventDefault();
         setOver(true);
       }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes(REORDER_TYPE)) return;
+        if (!reorderable || !e.dataTransfer.types.includes(REORDER_TYPE)) return;
         e.preventDefault();
         setOver(false);
         onMove(Number(e.dataTransfer.getData(REORDER_TYPE)), index);
       }}
       className={cn(
-        "flex items-center gap-2 rounded-xl border bg-background p-2 pr-1",
-        over && "border-brand ring-2 ring-brand/20",
-        !disabled && "cursor-grab active:cursor-grabbing",
+        "flex items-center gap-3 rounded-xl bg-muted/60 px-4 py-3",
+        status === "uploading" && "bg-brand-soft",
+        status === "failed" && "bg-destructive/5",
+        over && "ring-2 ring-brand/40",
+        reorderable && "cursor-grab active:cursor-grabbing",
       )}
     >
-      <GripVertical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="w-6 shrink-0 text-center text-xs text-muted-foreground tabular-nums">{index + 1}</span>
+      <Menu className={cn("size-5 shrink-0", reorderable ? "text-foreground/70" : "text-muted-foreground/40")} aria-hidden="true" />
       {item.preview ? (
-        <img src={item.preview} alt="" draggable={false} className="h-12 w-9 shrink-0 rounded border object-cover" />
+        <img src={item.preview} alt="" draggable={false} className="h-12 w-11 shrink-0 rounded border bg-white object-contain" />
       ) : (
-        <span className="flex h-12 w-9 shrink-0 items-center justify-center rounded border bg-brand-soft">
+        <span className="flex h-12 w-11 shrink-0 items-center justify-center rounded border bg-white">
           <FileText className="size-5 text-brand" aria-hidden="true" />
         </span>
       )}
+
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{file.name}</p>
-        <p className="text-xs text-muted-foreground">
-          {item.type === "application/pdf" ? "PDF" : "รูปภาพ"} · {formatSize(file.size)}
+        <p className="truncate text-sm">
+          <span className="mr-1.5 text-muted-foreground tabular-nums">{index + 1}.</span>
+          {file.name}
+        </p>
+        <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground tabular-nums">
+          <FileStatus item={item} />
+          <span aria-hidden="true">|</span>
+          <span>{formatSize(file.size)}</span>
+          {item.pages !== null && item.type === "application/pdf" && <span className="ml-1">{item.pages} หน้า</span>}
         </p>
       </div>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`เลื่อน ${file.name} ขึ้น`}
-        disabled={disabled || index === 0}
-        onClick={() => onMove(index, index - 1)}
-      >
-        <ArrowUp />
-      </Button>
+
+      {status === "failed" && !item.invalid && (
+        <Button variant="ghost" size="icon-sm" aria-label={`อัปโหลด ${file.name} ใหม่`} onClick={() => onRetry(item.id)}>
+          <RotateCw />
+        </Button>
+      )}
       <Button
         variant="ghost"
         size="icon-sm"
         aria-label={`เลื่อน ${file.name} ลง`}
-        disabled={disabled || index === count - 1}
+        disabled={!reorderable || index === count - 1}
         onClick={() => onMove(index, index + 1)}
       >
         <ArrowDown />
       </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`เลื่อน ${file.name} ขึ้น`}
+        disabled={!reorderable || index === 0}
+        onClick={() => onMove(index, index - 1)}
+      >
+        <ArrowUp />
+      </Button>
       <Button variant="ghost" size="icon-sm" aria-label={`ลบ ${file.name}`} disabled={disabled} onClick={() => onRemove(item.id)}>
-        <X />
+        <Trash2 />
       </Button>
     </li>
   );
+}
+
+function FileStatus({ item }) {
+  switch (item.status) {
+    case "queued":
+      return <span>รอคิว</span>;
+    case "uploading":
+      return (
+        <span className="inline-flex items-center gap-1">
+          <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+          กำลังอัปโหลด {Math.floor(item.progress * 100)}%
+        </span>
+      );
+    case "done":
+      return <span className="text-brand">อัปโหลดสำเร็จ</span>;
+    default:
+      return (
+        <span className="inline-flex items-center gap-1 text-destructive">
+          <AlertCircle className="size-3" aria-hidden="true" />
+          {item.error ?? "อัปโหลดไม่สำเร็จ"}
+        </span>
+      );
+  }
 }

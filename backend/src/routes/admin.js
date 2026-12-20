@@ -1,7 +1,7 @@
 import { Router } from "express";
-import mongoose from "mongoose";
+import crypto from "node:crypto";
 import { AuditLog, Issue, Job, Upload } from "../models/index.js";
-import { objectSize, signGet, signPut } from "../r2.js";
+import { copyObject, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
 
@@ -218,17 +218,47 @@ router.post("/issues/:date/reprocess", async (req, res, next) => {
 router.get("/uploads", async (req, res, next) => {
   try {
     const limit = Math.min(Number(req.query.limit) || 10, 50);
-    // ไม่แสดงงานที่ยังอัปโหลดไม่เสร็จ (ผู้ใช้อาจปิดหน้าไปแล้ว)
-    const list = await Upload.find({ status: { $ne: "uploading" } }).sort({ createdAt: -1 }).limit(limit).lean();
+    const list = await Upload.find({}).sort({ createdAt: -1 }).limit(limit).lean();
     res.json(list.map(uploadSummary));
   } catch (e) {
     next(e);
   }
 });
 
-// POST /api/admin/uploads
-// { issueDate, publishAt?, issueTitle?, files: [{ name, size, type }] } เรียงตามลำดับหน้าที่ต้องการ
-// คืน signed URL ให้เบราว์เซอร์ PUT แต่ละไฟล์ขึ้น R2 แล้วเรียก /uploads/:id/submit
+// ขั้นตอนอัปโหลด (เหมือนหน้าเครื่องมือเดิมของลูกค้า):
+//   1) เพิ่มไฟล์ -> POST /upload-files ขอ signed URL แล้วเบราว์เซอร์ PUT ขึ้น R2 ทันทีทีละไฟล์
+//   2) จัดลำดับ/ลบได้ระหว่างนั้น
+//   3) กด "รวมไฟล์" -> POST /uploads ส่งรายการ key ตามลำดับ แล้วสั่ง worker แปลงเป็นฉบับ
+
+// ไฟล์พักของแต่ละคนอยู่ใต้ uploads/staging/<member id>/ จึงตรวจได้ว่า key ที่ส่งมาตอนรวมเป็นของผู้ใช้คนนั้นจริง
+const stagingPrefix = (req) => `uploads/staging/${req.member.id}/`;
+const STAGING_KEY = /^[0-9a-f-]{36}\.(pdf|jpg|png|webp)$/;
+
+const validFile = (f) =>
+  f &&
+  typeof f.name === "string" &&
+  f.name.length > 0 &&
+  f.name.length <= 255 &&
+  Number.isInteger(f.size) &&
+  f.size > 0 &&
+  f.size <= MAX_TOTAL_SIZE &&
+  Boolean(FILE_TYPES[f.type]?.test(f.name));
+
+// POST /api/admin/upload-files  { name, size, type } -> { key, putUrl }
+router.post("/upload-files", async (req, res, next) => {
+  try {
+    const f = req.body ?? {};
+    if (!validFile(f)) return res.status(400).json({ error: "invalid_file" });
+    // key ใช้ uuid + นามสกุลเท่านั้น ไม่เอาชื่อไฟล์ของผู้ใช้ไปเป็น path
+    const key = `${stagingPrefix(req)}${crypto.randomUUID()}.${EXT[f.type]}`;
+    res.status(201).json({ key, putUrl: await signPut(key, f.type) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/admin/uploads  รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker
+// { issueDate, publishAt?, issueTitle?, files: [{ key, name, size, type }] }
 router.post("/uploads", async (req, res, next) => {
   try {
     const { issueDate, publishAt, issueTitle, files } = req.body ?? {};
@@ -245,78 +275,55 @@ router.post("/uploads", async (req, res, next) => {
 
     if (!Array.isArray(files) || files.length === 0) return res.status(400).json({ error: "no_files" });
     if (files.length > MAX_FILES) return res.status(400).json({ error: "too_many_files" });
+    const prefix = stagingPrefix(req);
+    const keys = new Set();
     let total = 0;
     for (const f of files) {
-      const ok =
-        f &&
-        typeof f.name === "string" &&
-        f.name.length <= 255 &&
-        Number.isInteger(f.size) &&
-        f.size > 0 &&
-        FILE_TYPES[f.type]?.test(f.name);
-      if (!ok) return res.status(400).json({ error: "invalid_file", file: f?.name ?? null });
+      const ownKey =
+        typeof f?.key === "string" &&
+        f.key.startsWith(prefix) &&
+        STAGING_KEY.test(f.key.slice(prefix.length)) &&
+        f.key.endsWith(`.${EXT[f.type]}`);
+      if (!validFile(f) || !ownKey || keys.has(f.key))
+        return res.status(400).json({ error: "invalid_file", file: f?.name ?? null });
+      keys.add(f.key);
       total += f.size;
     }
     if (total > MAX_TOTAL_SIZE) return res.status(400).json({ error: "too_large" });
 
+    // ไฟล์ต้องขึ้น R2 ครบและขนาดตรงกับที่บอกไว้
+    for (const f of files) {
+      if ((await objectSize(f.key)) !== f.size) return res.status(400).json({ error: "file_missing", file: f.name });
+    }
+
     if (await Upload.exists({ issueDate, status: { $in: ACTIVE_UPLOAD } }))
       return res.status(409).json({ error: "upload_in_progress" });
 
-    // key ใช้ลำดับ + นามสกุลเท่านั้น ไม่เอาชื่อไฟล์ของผู้ใช้ไปเป็น path
-    const _id = new mongoose.Types.ObjectId();
-    const docs = files.map((f, i) => ({
-      key: `uploads/${_id}/${String(i + 1).padStart(2, "0")}.${EXT[f.type]}`,
-      name: f.name,
-      size: f.size,
-      type: f.type,
-    }));
-    await Upload.create({
-      _id,
+    // ย้ายสำเนาออกจาก staging ไปเป็นต้นฉบับถาวรของงานนี้ (staging ลบทิ้งด้วย lifecycle rule ได้
+    // โดยไม่กระทบ "ประมวลผลใหม่") key เรียงตามลำดับหน้า
+    const upload = new Upload({
       issueDate,
       issueTitle: issueTitle?.trim() || undefined,
       publishAt: at,
-      files: docs,
+      files: [],
+      status: "queued",
+      submittedAt: new Date(),
       createdBy: req.member.id,
     });
-
-    res.status(201).json({
-      id: _id,
-      files: await Promise.all(docs.map(async (d) => ({ key: d.key, putUrl: await signPut(d.key, d.type) }))),
-    });
-  } catch (e) {
-    next(e);
-  }
-});
-
-// POST /api/admin/uploads/:id/submit  ตรวจว่าไฟล์ขึ้น R2 ครบและขนาดตรง แล้วส่งให้ worker
-router.post("/uploads/:id/submit", async (req, res, next) => {
-  try {
-    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" });
-    const upload = await Upload.findOne({ _id: req.params.id, createdBy: req.member.id }).lean();
-    if (!upload) return res.status(404).json({ error: "not_found" });
-    if (upload.status !== "uploading") return res.status(409).json({ error: "already_submitted" });
-
-    for (const f of upload.files) {
-      const size = await objectSize(f.key);
-      if (size !== f.size) return res.status(400).json({ error: "file_missing", file: f.name });
+    for (const [i, f] of files.entries()) {
+      const key = `uploads/${upload._id}/${String(i + 1).padStart(2, "0")}.${EXT[f.type]}`;
+      await copyObject(f.key, key);
+      upload.files.push({ key, name: f.name, size: f.size, type: f.type });
     }
-    if (await Upload.exists({ issueDate: upload.issueDate, status: { $in: ACTIVE_UPLOAD } }))
-      return res.status(409).json({ error: "upload_in_progress" });
+    await upload.save();
 
-    const updated = await Upload.findOneAndUpdate(
-      { _id: upload._id, status: "uploading" },
-      { $set: { status: "queued", submittedAt: new Date() } },
-      { new: true }
-    ).lean();
-    if (!updated) return res.status(409).json({ error: "already_submitted" });
-
-    await audit(req, "issue.upload_submitted", upload.issueDate, null, {
+    await audit(req, "issue.upload_submitted", issueDate, null, {
       uploadId: String(upload._id),
-      files: upload.files.map((f) => f.name),
-      publishAt: upload.publishAt,
+      files: files.map((f) => f.name),
+      publishAt: at,
     });
     const triggered = await runWorker(["upload", String(upload._id)]);
-    res.json({ ...uploadSummary(updated), triggered });
+    res.status(201).json({ ...uploadSummary(upload.toObject()), triggered });
   } catch (e) {
     next(e);
   }

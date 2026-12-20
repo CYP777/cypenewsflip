@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 const { Schema } = mongoose;
 
 // ไฟล์ที่ Admin อัปโหลดจากหน้าเว็บเพื่อสร้าง/แทนที่ฉบับ (worker รวมตามลำดับใน files แล้วแปลงเป็นภาพ)
-// uploading -> queued (ไฟล์ขึ้น R2 ครบ) -> processing -> done | failed
+// queued (กดรวมไฟล์แล้ว ไฟล์อยู่ใน R2 ครบ) -> processing -> done | failed
 const uploadSchema = new Schema(
   {
     issueDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
@@ -16,8 +16,8 @@ const uploadSchema = new Schema(
     ],
     status: {
       type: String,
-      enum: ["uploading", "queued", "processing", "done", "failed"],
-      default: "uploading",
+      enum: ["queued", "processing", "done", "failed"],
+      default: "queued",
     },
     error: { type: String, default: null },
     version: Number, // เวอร์ชันของฉบับที่ได้เมื่อเสร็จ
