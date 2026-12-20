@@ -4,6 +4,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import authRouter from "./routes/auth.js";
 import issuesRouter from "./routes/issue.js";
+import adminRouter from "./routes/admin.js";
 import { connectDB } from "./db.js";
 
 const app = express();
@@ -23,6 +24,7 @@ app.use(cookieParser());
 app.get("/health", (_req, res) => res.json({ ok: true }));
 app.use("/api/auth", authRouter);
 app.use("/api/issues", issuesRouter);
+app.use("/api/admin", adminRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "not_found" }));
 app.use((err, _req, res, _next) => {
