@@ -65,7 +65,7 @@ export default function Archive() {
                   alt=""
                   draggable={false}
                   referrerPolicy="no-referrer"
-                  className="aspect-[3/4] w-full rounded-md border bg-white object-cover object-top shadow-sm transition group-hover:shadow-md"
+                  className="aspect-3/4 w-full rounded-md border bg-white object-cover object-top shadow-sm transition group-hover:shadow-md"
                 />
                 <span className="mt-1 block text-center text-sm">{formatShortDate(it.issueDate)}</span>
               </Link>

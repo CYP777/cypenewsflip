@@ -21,8 +21,8 @@ function Reader() {
   if (!issue) return <Loading />;
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col p-4">
-      <h1 className="mb-3 text-lg font-semibold">ฉบับ{formatIssueDate(issue.issueDate)}</h1>
+    <main className="flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1">
+      <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">ฉบับ{formatIssueDate(issue.issueDate)}</h1>
       <div className="min-h-0 flex-1">
         <Flipbook key={issue.issueDate} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} />
       </div>

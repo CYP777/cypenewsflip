@@ -10,8 +10,6 @@ import { getPageImageUrl } from "@/api";
 const ZOOM_LEVELS = [1, 1.5, 2, 3];
 // โหลดภาพล่วงหน้าเฉพาะหน้าที่อยู่ห่างจากหน้าปัจจุบันไม่เกินนี้ (โหมดหน้าคู่เห็นทีละ 2 หน้า)
 const PRELOAD_RANGE = 3;
-// ความสูงเล่มเป็น % ของกล่อง ที่เหลือเผื่อให้มุมกระดาษที่ม้วนตอนพลิก
-const BOOK_HEIGHT = 88;
 
 // โหลดภาพจาก signed URL โดยไม่ใส่ crossOrigin: canvas จะถูก taint
 // ทำให้ toDataURL/getImageData ดึงภาพออกจาก canvas ไม่ได้
@@ -225,7 +223,7 @@ function PageJump({ current, total, onJump }) {
         placeholder={String(current + 1)}
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        className="h-8 w-16 text-center"
+        className="h-8 w-12 text-center sm:w-16"
       />
       <span aria-hidden="true">/ {total}</span>
       <span className="sr-only" aria-live="polite">หน้า {current + 1} จาก {total}</span>
@@ -233,7 +231,12 @@ function PageJump({ current, total, onJump }) {
   );
 }
 
-const defaultLayout = () => (window.matchMedia("(min-width: 768px)").matches ? "double" : "single");
+// วัดตามขนาดจอ: จอแนวตั้ง (โทรศัพท์, iPad แนวตั้ง) หรือแคบกว่า 1024px เปิดหน้าเดี่ยว
+// จอแนวนอนตั้งแต่ 1024px (iPad แนวนอน, โน้ตบุ๊ก) เปิดหน้าคู่
+// เช็กแนวตั้งด้วยเพราะ iPad Pro 13" แนวตั้งกว้าง 1032px
+// หมุนจอแล้วเปลี่ยนตาม (ทับค่าที่ผู้อ่านกดสลับเองไว้)
+const SINGLE_QUERY = "(orientation: portrait), (max-width: 1023px)";
+const defaultLayout = () => (window.matchMedia(SINGLE_QUERY).matches ? "single" : "double");
 
 export default function Flipbook({ issueDate, pages, viewer }) {
   const [index, setIndex] = useState(0);
@@ -244,19 +247,23 @@ export default function Flipbook({ issueDate, pages, viewer }) {
   const rootRef = useRef(null);
   const bookRef = useRef(null);
   const stageRef = useRef(null);
+  const bookBoxRef = useRef(null);
   const zoomed = zoomLevel > 0;
 
-  // กล่องของ page-flip พอดีขนาดเล่ม (หน้าคู่กว้าง 2 หน้า; ขนาดหน้า = min(กว้างกล่อง, สูงกล่อง × สัดส่วนหน้า))
-  // และเตี้ยกว่ากล่องนอก เผื่อที่ว่างบน-ล่างให้มุมกระดาษที่ม้วนขึ้นตอนพลิกไม่ถูกขอบกล่องตัด
+  // ขนาดเล่มคำนวณเองจากพื้นที่จริงของกล่อง: ใหญ่ที่สุดที่ยังเห็นครบทั้งหน้า (หน้าคู่กว้าง 2 หน้า)
+  // มุมกระดาษที่ม้วนตอนพลิกล้นออกนอกกล่องได้ (กล่องไม่ตัดขอบ) จึงไม่ต้องเผื่อที่ว่าง
+  const [stage, setStage] = useState({ w: 0, h: 0 });
   const ratio = pages[0].width / pages[0].height;
   const spread = layout === "double" ? 2 : 1;
+  const pageW = Math.floor(Math.min(stage.w / spread, stage.h * ratio));
+  const pageH = Math.floor(pageW / ratio);
   // หน้าคู่: หน้าปก (และหน้าท้ายถ้าเหลือหน้าเดียว) อยู่คู่กับหน้าว่าง เลื่อนเล่มไปครึ่งหน้าให้หน้านั้นอยู่กลางจอ
   const lonePage =
     layout !== "double" ? 0 : index === 0 ? -1 : index === pages.length - 1 && pages.length % 2 === 0 ? 1 : 0;
   const bookStyle = {
-    width: `min(100cqw, ${BOOK_HEIGHT * spread * ratio}cqh)`,
-    aspectRatio: spread * ratio,
-    transform: `translateX(calc(${lonePage} * min(25cqw, ${(BOOK_HEIGHT / 2) * ratio}cqh)))`,
+    width: pageW * spread,
+    height: pageH,
+    transform: `translateX(${(lonePage * pageW) / 2}px)`,
     transition: "transform 300ms ease",
   };
   const cache = useRef(new Map());
@@ -325,12 +332,29 @@ export default function Flipbook({ issueDate, pages, viewer }) {
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
-  // page-flip คำนวณขนาดเล่มใหม่เฉพาะตอน window resize ซึ่งตอนเข้า/ออกเต็มจอเกิดก่อนกล่องได้ขนาดจริง
-  // เล่มจึงค้างขนาดเดิมชิดด้านบน: ดูขนาดกล่องเองแล้วสั่งคำนวณใหม่แบบเดียวกับที่ไลบรารีทำตอน resize
+  // วัดพื้นที่ของกล่องทุกครั้งที่เปลี่ยนขนาด (หมุนจอ, เต็มจอ, ย่อ/ขยายหน้าต่าง, เปิดภาพย่อ)
+  useEffect(() => {
+    const el = stageRef.current;
+    const ro = new ResizeObserver(() => setStage({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // page-flip คำนวณขนาดเล่มใหม่เฉพาะตอน window resize: เมื่อกล่องเล่มเปลี่ยนขนาดจึงสั่งคำนวณใหม่เอง
   useEffect(() => {
     const ro = new ResizeObserver(() => bookRef.current?.pageFlip()?.getRender().update());
-    ro.observe(stageRef.current);
+    ro.observe(bookBoxRef.current);
     return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const mql = window.matchMedia(SINGLE_QUERY);
+    const onChange = (e) => {
+      setZoomLevel(0);
+      setLayout(e.matches ? "single" : "double");
+    };
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
   }, []);
 
   useEffect(() => {
@@ -348,46 +372,52 @@ export default function Flipbook({ issueDate, pages, viewer }) {
 
   return (
     <BookContext value={ctx}>
-      <div ref={rootRef} className="flex h-full flex-col gap-2 bg-background p-1">
+      <div ref={rootRef} className="flex h-full flex-col gap-1 bg-background sm:gap-2 sm:p-1">
         <div
           ref={stageRef}
-          className="flipbook relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden bg-muted [container-type:size]"
+          className={cn(
+            "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center bg-muted",
+            zoomed && "overflow-hidden"
+          )}
           onContextMenu={(e) => e.preventDefault()}
         >
           {/* page-flip กำหนดหน้าเดี่ยว/คู่ตอนสร้างเท่านั้น จึงสร้างใหม่ (key) เมื่อเปลี่ยนโหมด แล้วเปิดที่หน้าเดิม
               หน้าเดี่ยว: ตั้ง minWidth สูงมากให้เข้าโหมด portrait เสมอ (min-width ที่ไลบรารีใส่ถูก override ใน index.css) */}
-          <div className="flex-none" style={bookStyle}>
-            <HTMLFlipBook
-              key={layout}
-              ref={bookRef}
-              startPage={index + offset}
-              className="h-full w-full"
-              width={first.width}
-              height={first.height}
-              size="stretch"
-              minWidth={layout === "single" ? 100_000 : 100}
-              maxWidth={4000}
-              minHeight={100}
-              maxHeight={4000}
-              usePortrait={layout === "single"}
-              drawShadow
-              // แสงเงาตั้งต้น (1) เข้มจนเป็นแถบพาดทั้งหน้าตอนพลิก
-              maxShadowOpacity={0.4}
-              // ไม่พับมุมเองตอนเอาเมาส์ชี้ใกล้มุมหน้า: ดูเหมือนบั๊ก และค้างอยู่ถ้าเมาส์ออกจากหน้าต่างไป (คลิก/ลาก/ปุ่ม ยังพลิกได้)
-              showPageCorners={false}
-              flippingTime={700}
-              mobileScrollSupport={false}
-              onFlip={(e) => setIndex(toPageIndex(e.data))}
-            >
-              {bookPages}
-            </HTMLFlipBook>
+          <div ref={bookBoxRef} className="flex-none" style={bookStyle}>
+            {/* รอวัดพื้นที่ได้ก่อน ไม่อย่างนั้น page-flip สร้างเล่มขนาด 0 */}
+            {pageW > 0 && (
+              <HTMLFlipBook
+                key={layout}
+                ref={bookRef}
+                startPage={index + offset}
+                className="h-full w-full"
+                width={first.width}
+                height={first.height}
+                size="stretch"
+                minWidth={layout === "single" ? 100_000 : 100}
+                maxWidth={4000}
+                minHeight={100}
+                maxHeight={4000}
+                usePortrait={layout === "single"}
+                drawShadow
+                // แสงเงาตั้งต้น (1) เข้มจนเป็นแถบพาดทั้งหน้าตอนพลิก
+                maxShadowOpacity={0.4}
+                // ไม่พับมุมเองตอนเอาเมาส์ชี้ใกล้มุมหน้า: ดูเหมือนบั๊ก และค้างอยู่ถ้าเมาส์ออกจากหน้าต่างไป (คลิก/ลาก/ปุ่ม ยังพลิกได้)
+                showPageCorners={false}
+                flippingTime={700}
+                mobileScrollSupport={false}
+                onFlip={(e) => setIndex(toPageIndex(e.data))}
+              >
+                {bookPages}
+              </HTMLFlipBook>
+            )}
           </div>
           {zoomed && pages[index] && <ZoomView page={pages[index]} scale={ZOOM_LEVELS[zoomLevel]} />}
         </div>
 
         <ThumbnailStrip pages={pages} current={index} hidden={!showThumbs} onSelect={jumpTo} />
 
-        <div role="toolbar" aria-label="เครื่องมืออ่าน" className="flex flex-wrap items-center justify-center gap-2">
+        <div role="toolbar" aria-label="เครื่องมืออ่าน" className="flex flex-wrap items-center justify-center gap-1 pb-1 sm:gap-2 sm:pb-0">
           <Button variant="outline" size="icon" aria-label="หน้าก่อนหน้า" disabled={index === 0} onClick={() => go(-1)}>
             <ChevronLeft />
           </Button>
@@ -402,7 +432,7 @@ export default function Flipbook({ issueDate, pages, viewer }) {
             <ChevronRight />
           </Button>
 
-          <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
+          <span className="mx-1 hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
 
           <Button
             variant="outline"
@@ -413,7 +443,7 @@ export default function Flipbook({ issueDate, pages, viewer }) {
           >
             <ZoomOut />
           </Button>
-          <span className="min-w-12 text-center text-sm tabular-nums" aria-live="polite">
+          <span className="text-center text-sm tabular-nums max-sm:sr-only sm:min-w-12" aria-live="polite">
             {Math.round(ZOOM_LEVELS[zoomLevel] * 100)}%
           </span>
           <Button
@@ -426,7 +456,7 @@ export default function Flipbook({ issueDate, pages, viewer }) {
             <ZoomIn />
           </Button>
 
-          <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
+          <span className="mx-1 hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
 
           <Button
             variant="outline"
