@@ -10,6 +10,7 @@ const page = new Schema(
 
 const sourceFileFields = {
   driveFileId: String,
+  uploadId: Schema.Types.ObjectId, // มาจากการอัปโหลดในหน้า Admin (แทน driveFileId)
   name: String,
   md5: String,
   size: Number,

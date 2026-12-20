@@ -1,8 +1,10 @@
 // E-Newspaper worker
 //   node src/index.js          -> ingest: ดึง PDF จาก Drive แปลงเป็นภาพ อัปขึ้น R2 บันทึก Mongo
 //   node src/index.js check    -> ตรวจว่าฉบับวันนี้พร้อมก่อนเวลาเผยแพร่ ถ้าไม่พร้อมแจ้ง Telegram
+//   node src/index.js upload <id> -> แปลงไฟล์ที่ Admin อัปโหลดจากหน้าเว็บ (API สั่งรันทันทีหลังอัปโหลด)
 import { drive as driveApi, auth as gauth } from "@googleapis/drive";
-import { createWriteStream } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, rm, open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
@@ -10,9 +12,10 @@ import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
+import { ObjectId } from "mongodb";
 
 import { getDB, closeDB, ensureIndexes } from "./db.js";
-import { putObject } from "./r2.js";
+import { downloadObject, putObject } from "./r2.js";
 import { notify } from "./telegram.js";
 import { parseThaiFileName, publishAtFor, todayInBangkok } from "./dates.js";
 
@@ -24,7 +27,12 @@ const READ_WIDTH = Number(process.env.READ_WIDTH || 1200);
 const THUMB_WIDTH = Number(process.env.THUMB_WIDTH || 200);
 const COVER_THUMB_WIDTH = Number(process.env.COVER_THUMB_WIDTH || 300);
 const WEBP_QUALITY = Number(process.env.WEBP_QUALITY || 80);
+// จำนวนหน้ารวมต่อฉบับ (ทุกไฟล์รวมกัน)
 const MAX_PAGES = 200;
+const IMAGE_FORMATS = new Set(["jpeg", "png", "webp"]);
+// งานอัปโหลดที่ค้างสถานะ processing นานกว่านี้ถือว่า worker ตายกลางทาง ให้รอบถัดไปทำใหม่
+const STALE_UPLOAD_MS = 60 * 60 * 1000;
+const SYSTEM_ACTOR = { type: "system", id: "ingest-job" };
 
 let driveClient;
 function drive() {
@@ -68,7 +76,7 @@ async function downloadFile(fileId, dest) {
   await pipeline(res.data, createWriteStream(dest));
 }
 
-// ---------- PDF ----------
+// ---------- ไฟล์ต้นฉบับ (PDF / รูปภาพ) ----------
 
 async function assertPdf(filePath) {
   const fh = await open(filePath, "r");
@@ -85,106 +93,285 @@ async function pageCountOf(pdfPath) {
   const { stdout } = await run("pdfinfo", [pdfPath]);
   const n = Number(/Pages:\s+(\d+)/.exec(stdout)?.[1] || 0);
   if (!n) throw new Error("อ่านจำนวนหน้าไม่ได้");
-  if (n > MAX_PAGES) throw new Error(`จำนวนหน้ามากผิดปกติ (${n})`);
   return n;
+}
+
+// จำนวนหน้าของไฟล์ต้นฉบับ: PDF ตามจริง รูปภาพ 1 หน้า
+async function inspectSource(src) {
+  try {
+    if (src.kind === "pdf") {
+      await assertPdf(src.path);
+      return await pageCountOf(src.path);
+    }
+    const meta = await sharp(src.path).metadata();
+    if (!IMAGE_FORMATS.has(meta.format)) throw new Error("ไม่ใช่ไฟล์รูปภาพที่รองรับ");
+    return 1;
+  } catch (e) {
+    throw new Error(`${src.name}: ${e.message}`);
+  }
+}
+
+// แปลงหน้าที่ pageNo ของไฟล์ต้นฉบับเป็น PNG แล้วคืน path
+async function renderSourcePage(src, pageNo, base) {
+  const png = `${base}.png`;
+  if (src.kind === "pdf") {
+    await run("pdftoppm", ["-f", `${pageNo}`, "-l", `${pageNo}`, "-r", `${DPI}`, "-png", "-singlefile", src.path, base]);
+  } else {
+    // หมุนตาม EXIF (รูปจากกล้อง/มือถือ)
+    await sharp(src.path).rotate().png().toFile(png);
+  }
+  return png;
+}
+
+async function md5File(filePath) {
+  const h = createHash("md5");
+  for await (const chunk of createReadStream(filePath)) h.update(chunk);
+  return h.digest("hex");
 }
 
 const webp = (src, width) =>
   src.clone().resize({ width, withoutEnlargement: true }).webp({ quality: WEBP_QUALITY }).toBuffer();
 
-// ---------- Ingest ----------
+// ---------- สร้างฉบับ ----------
 
-async function processFile(db, file, issueDate, existing) {
-  const work = path.join(os.tmpdir(), `ingest-${issueDate}`);
-  await rm(work, { recursive: true, force: true });
-  await mkdir(work, { recursive: true });
+// เอาไฟล์ต้นฉบับทุกไฟล์มาเรียงเป็นหน้าตามลำดับ (ไม่ต้องรวมเป็น PDF ก่อน ภาพจึงไม่ถูกบีบอัดซ้ำ)
+// แปลงเป็นภาพ อัปขึ้น R2 เป็นเวอร์ชันใหม่ แล้วบันทึกฉบับ + audit log
+async function buildIssue(db, { issueDate, sources, existing, sourceFile, work, actor, publishAt, issueTitle }) {
+  const counts = [];
+  for (const src of sources) counts.push(await inspectSource(src));
+  const pageCount = counts.reduce((a, b) => a + b, 0);
+  if (pageCount > MAX_PAGES) throw new Error(`จำนวนหน้ารวมเกิน ${MAX_PAGES} หน้า (${pageCount})`);
 
-  try {
-    const pdfPath = path.join(work, "source.pdf");
-    await downloadFile(file.id, pdfPath);
-    await assertPdf(pdfPath);
-    const pageCount = await pageCountOf(pdfPath);
+  // แต่ละเวอร์ชันอยู่คนละโฟลเดอร์ ไฟล์เวอร์ชันเก่าไม่ถูกเขียนทับ (ใช้เป็นประวัติ)
+  const version = (existing?.version || 0) + 1;
+  const prefix = `issues/${issueDate}/v${version}`;
+  const pages = [];
+  let cover;
 
-    // แต่ละเวอร์ชันอยู่คนละโฟลเดอร์ ไฟล์เวอร์ชันเก่าไม่ถูกเขียนทับ (ใช้เป็นประวัติ)
-    const version = (existing?.version || 0) + 1;
-    const prefix = `issues/${issueDate}/v${version}`;
-    const pages = [];
-    let cover;
+  // แปลงทีละหน้าเพื่อประหยัดหน่วยความจำ (/tmp ของ Cloud Run อยู่ใน RAM)
+  let n = 0;
+  for (const [i, src] of sources.entries()) {
+    for (let p = 1; p <= counts[i]; p++) {
+      n++;
+      const png = await renderSourcePage(src, p, path.join(work, `p${n}`));
 
-    // แปลงทีละหน้าเพื่อประหยัดหน่วยความจำ (/tmp ของ Cloud Run อยู่ใน RAM)
-    for (let n = 1; n <= pageCount; n++) {
-      const base = path.join(work, `p${n}`);
-      await run("pdftoppm", ["-f", `${n}`, "-l", `${n}`, "-r", `${DPI}`, "-png", "-singlefile", pdfPath, base]);
-      const png = `${base}.png`;
-
-      const src = sharp(png);
-      const meta = await src.metadata();
+      const img = sharp(png);
+      const meta = await img.metadata();
       const images = {
         zoom: `${prefix}/pages/${n}-zoom.webp`,
         read: `${prefix}/pages/${n}-read.webp`,
         thumb: `${prefix}/pages/${n}-thumb.webp`,
       };
-      await putObject(images.zoom, await webp(src, ZOOM_WIDTH), "image/webp");
-      await putObject(images.read, await webp(src, READ_WIDTH), "image/webp");
-      await putObject(images.thumb, await webp(src, THUMB_WIDTH), "image/webp");
+      await putObject(images.zoom, await webp(img, ZOOM_WIDTH), "image/webp");
+      await putObject(images.read, await webp(img, READ_WIDTH), "image/webp");
+      await putObject(images.thumb, await webp(img, THUMB_WIDTH), "image/webp");
 
       if (n === 1) {
         cover = { large: images.read, thumb: `${prefix}/cover-thumb.webp` };
-        await putObject(cover.thumb, await webp(src, COVER_THUMB_WIDTH), "image/webp");
+        await putObject(cover.thumb, await webp(img, COVER_THUMB_WIDTH), "image/webp");
       }
 
       pages.push({ pageNo: n, width: meta.width, height: meta.height, images });
       await rm(png, { force: true });
     }
+  }
 
-    const now = new Date();
-    const sourceFile = {
-      driveFileId: file.id,
-      name: file.name,
-      md5: file.md5Checksum,
-      size: Number(file.size || 0),
-      modifiedTime: new Date(file.modifiedTime),
-    };
-
-    await db.collection("issues").updateOne(
-      { issueDate },
-      {
-        $set: {
-          issueDate,
-          // ถ้าแอดมินถอนการเผยแพร่ไว้ ให้คงสถานะนั้น
-          status: existing?.status === "unpublished" ? "unpublished" : "ready",
-          // ถ้าแอดมินเลื่อนเวลาไว้ ให้คงเวลานั้น
-          publishAt: existing?.publishAt ?? publishAtFor(issueDate),
-          pageCount,
-          pages,
-          cover,
-          sourceFile,
-          version,
-          storagePrefix: prefix,
-          lastError: null,
-          updatedAt: now,
-        },
-        $setOnInsert: { createdAt: now },
-        $push: { files: { version, ...sourceFile, storagePrefix: prefix, processedAt: now } },
+  const now = new Date();
+  await db.collection("issues").updateOne(
+    { issueDate },
+    {
+      $set: {
+        issueDate,
+        // ถ้าแอดมินถอนการเผยแพร่ไว้ ให้คงสถานะนั้น
+        status: existing?.status === "unpublished" ? "unpublished" : "ready",
+        // เวลาที่ Admin ตั้งตอนอัปโหลด > เวลาที่เคยเลื่อนไว้ > 05:00 ของวันนั้น
+        publishAt: publishAt ?? existing?.publishAt ?? publishAtFor(issueDate),
+        ...(issueTitle ? { issueTitle } : {}),
+        pageCount,
+        pages,
+        cover,
+        sourceFile,
+        version,
+        storagePrefix: prefix,
+        lastError: null,
+        updatedAt: now,
       },
-      { upsert: true }
-    );
+      $setOnInsert: { createdAt: now },
+      $push: { files: { version, ...sourceFile, storagePrefix: prefix, processedAt: now } },
+    },
+    { upsert: true }
+  );
 
-    await db.collection("auditLogs").insertOne({
-      actor: { type: "system", id: "ingest-job" },
-      action: existing ? "issue.replaced" : "issue.created",
-      targetType: "issue",
-      targetId: issueDate,
-      before: existing ? { version: existing.version, md5: existing.sourceFile?.md5 } : null,
-      after: { version, md5: sourceFile.md5, pageCount },
-      at: now,
-    });
+  await db.collection("auditLogs").insertOne({
+    actor,
+    action: existing ? "issue.replaced" : "issue.created",
+    targetType: "issue",
+    targetId: issueDate,
+    before: existing ? { version: existing.version, md5: existing.sourceFile?.md5 } : null,
+    after: { version, md5: sourceFile.md5, pageCount, ...(sourceFile.uploadId ? { uploadId: String(sourceFile.uploadId) } : {}) },
+    at: now,
+  });
 
-    return { file: file.name, issueDate, version, pageCount };
+  return { issueDate, version, pageCount };
+}
+
+async function withWorkDir(name, fn) {
+  const work = path.join(os.tmpdir(), name);
+  await rm(work, { recursive: true, force: true });
+  await mkdir(work, { recursive: true });
+  try {
+    return await fn(work);
   } finally {
     await rm(work, { recursive: true, force: true });
   }
 }
+
+const EXISTING_FIELDS = {
+  version: 1,
+  status: 1,
+  publishAt: 1,
+  "sourceFile.md5": 1,
+  "sourceFile.uploadId": 1,
+  "sourceFile.modifiedTime": 1,
+};
+
+// ---------- จาก Google Drive ----------
+
+function processDriveFile(db, file, issueDate, existing) {
+  return withWorkDir(`ingest-${issueDate}`, async (work) => {
+    const pdfPath = path.join(work, "source.pdf");
+    await downloadFile(file.id, pdfPath);
+    const result = await buildIssue(db, {
+      issueDate,
+      existing,
+      work,
+      actor: SYSTEM_ACTOR,
+      sources: [{ path: pdfPath, kind: "pdf", name: file.name }],
+      sourceFile: {
+        driveFileId: file.id,
+        name: file.name,
+        md5: file.md5Checksum,
+        size: Number(file.size || 0),
+        modifiedTime: new Date(file.modifiedTime),
+      },
+    });
+    return { file: file.name, ...result };
+  });
+}
+
+// ---------- จากหน้า Admin (อัปโหลดหลายไฟล์) ----------
+
+// จองงานแบบ atomic กัน worker 2 ตัว (สั่งรันทันที + รอบตี 1) ทำงานเดียวกันซ้อน
+// คืน null ถ้างานไม่อยู่ในสถานะที่ทำได้
+async function claimUpload(db, id, { force = false } = {}) {
+  const stale = new Date(Date.now() - STALE_UPLOAD_MS);
+  const claimable = force
+    ? { status: { $in: ["queued", "processing", "failed"] } }
+    : { $or: [{ status: { $in: ["queued", "failed"] } }, { status: "processing", startedAt: { $lt: stale } }] };
+  return db
+    .collection("uploads")
+    .findOneAndUpdate(
+      { _id: id, ...claimable },
+      { $set: { status: "processing", startedAt: new Date(), error: null } },
+      { returnDocument: "after" }
+    );
+}
+
+async function processUpload(db, upload) {
+  const uploads = db.collection("uploads");
+  const { issueDate } = upload;
+  const label =
+    upload.files.length === 1 ? upload.files[0].name : `${upload.files[0].name} และอีก ${upload.files.length - 1} ไฟล์`;
+
+  try {
+    const result = await withWorkDir(`upload-${upload._id}`, async (work) => {
+      const sources = [];
+      for (const [i, f] of upload.files.entries()) {
+        const p = path.join(work, `src-${i + 1}`);
+        await downloadObject(f.key, p);
+        sources.push({ path: p, kind: f.type === "application/pdf" ? "pdf" : "image", name: f.name });
+      }
+
+      // md5 รวมของทุกไฟล์ตามลำดับ: สลับลำดับก็นับเป็นคนละฉบับ
+      const h = createHash("md5");
+      for (const src of sources) h.update(await md5File(src.path));
+
+      const existing = await db.collection("issues").findOne({ issueDate }, { projection: EXISTING_FIELDS });
+      return buildIssue(db, {
+        issueDate,
+        existing,
+        work,
+        sources,
+        actor: { type: "user", id: upload.createdBy },
+        publishAt: upload.publishAt,
+        issueTitle: upload.issueTitle,
+        sourceFile: {
+          uploadId: upload._id,
+          name: label,
+          md5: h.digest("hex"),
+          size: upload.files.reduce((a, f) => a + (f.size || 0), 0),
+          modifiedTime: upload.submittedAt ?? new Date(),
+        },
+      });
+    });
+
+    await uploads.updateOne(
+      { _id: upload._id },
+      { $set: { status: "done", version: result.version, pageCount: result.pageCount, finishedAt: new Date() } }
+    );
+    return { file: label, uploadId: String(upload._id), ...result };
+  } catch (e) {
+    await uploads.updateOne({ _id: upload._id }, { $set: { status: "failed", error: e.message, finishedAt: new Date() } });
+    // ฉบับเดิม (ถ้ามี) ยังเปิดอ่านได้ตามปกติ แค่ขึ้น error ให้ Admin เห็น
+    await db.collection("issues").updateOne({ issueDate }, { $set: { lastError: e.message, updatedAt: new Date() } });
+    e.file = label;
+    throw e;
+  }
+}
+
+// โหมด upload <id>: API สั่ง Cloud Run Job รันทันทีหลัง Admin อัปโหลดไฟล์ครบ
+async function uploadJob(db, id) {
+  if (!ObjectId.isValid(id ?? "")) throw new Error(`upload id ไม่ถูกต้อง: ${id}`);
+  const attempt = Number(process.env.CLOUD_RUN_TASK_ATTEMPT || 0);
+  // retry ของ Cloud Run: รอบก่อนตายกลางทาง สถานะค้าง processing ให้ทำต่อได้
+  const upload = await claimUpload(db, new ObjectId(id), { force: attempt > 0 });
+  if (!upload) {
+    console.log(`skip upload ${id}: ไม่มีงานที่รอทำ`);
+    return;
+  }
+
+  const { insertedId } = await db.collection("jobs").insertOne({
+    type: "upload",
+    uploadId: upload._id,
+    status: "running",
+    startedAt: new Date(),
+    attempt,
+  });
+  const results = [];
+  const errors = [];
+  try {
+    results.push(await processUpload(db, upload));
+  } catch (e) {
+    console.error(e);
+    errors.push({ file: e.file, issueDate: upload.issueDate, error: e.message });
+  }
+
+  const status = errors.length ? "failed" : "succeeded";
+  await db.collection("jobs").updateOne(
+    { _id: insertedId },
+    { $set: { status, finishedAt: new Date(), results, skipped: [], failures: errors } }
+  );
+  console.log(JSON.stringify({ status, results, errors }));
+
+  if (errors.length) {
+    await notify(`E-Newspaper: แปลงไฟล์ที่อัปโหลดล้มเหลว (ฉบับ ${upload.issueDate})\n• ${errors[0].error}`);
+    process.exitCode = 1;
+  } else if (process.env.NOTIFY_SUCCESS === "true") {
+    await notify(`E-Newspaper: พร้อมแล้ว ${results[0].issueDate} (${results[0].pageCount} หน้า, อัปโหลดจากหน้า Admin)`);
+  }
+}
+
+// ---------- Ingest (รอบตี 1) ----------
 
 async function ingest(db) {
   const { insertedId } = await db.collection("jobs").insertOne({
@@ -214,15 +401,14 @@ async function ingest(db) {
     }
 
     for (const [issueDate, f] of byDate) {
-      const existing = await db.collection("issues").findOne(
-        { issueDate },
-        { projection: { version: 1, status: 1, publishAt: 1, "sourceFile.md5": 1 } }
-      );
+      const existing = await db.collection("issues").findOne({ issueDate }, { projection: EXISTING_FIELDS });
       if (existing?.sourceFile?.md5 && existing.sourceFile.md5 === f.md5Checksum) continue; // ไม่เปลี่ยน
+      // ฉบับที่ Admin อัปโหลดแทนแล้ว: ใช้ไฟล์จาก Drive เฉพาะเมื่อแก้ไขหลังการอัปโหลดนั้น
+      if (existing?.sourceFile?.uploadId && new Date(f.modifiedTime) <= existing.sourceFile.modifiedTime) continue;
 
       try {
         console.log(`processing ${f.name} -> ${issueDate}`);
-        results.push(await processFile(db, f, issueDate, existing));
+        results.push(await processDriveFile(db, f, issueDate, existing));
       } catch (e) {
         console.error(`failed ${f.name}`, e);
         errors.push({ file: f.name, issueDate, error: e.message });
@@ -230,6 +416,29 @@ async function ingest(db) {
           { issueDate },
           { $set: { lastError: e.message, updatedAt: new Date() } }
         );
+      }
+    }
+  } catch (e) {
+    console.error(e);
+    errors.push({ error: e.message });
+  }
+
+  // งานอัปโหลดที่ยังไม่ได้ทำ (สั่งรันทันทีไม่สำเร็จ หรือรันบนเครื่อง dev ที่ไม่มี Cloud Run)
+  try {
+    const pending = await db
+      .collection("uploads")
+      .find({ status: { $in: ["queued", "processing"] } }, { projection: { _id: 1 } })
+      .sort({ submittedAt: 1 })
+      .toArray();
+    for (const { _id } of pending) {
+      const upload = await claimUpload(db, _id);
+      if (!upload) continue;
+      try {
+        console.log(`processing upload ${_id} -> ${upload.issueDate}`);
+        results.push(await processUpload(db, upload));
+      } catch (e) {
+        console.error(`failed upload ${_id}`, e);
+        errors.push({ file: e.file, issueDate: upload.issueDate, error: e.message });
       }
     }
   } catch (e) {
@@ -285,6 +494,7 @@ async function main() {
   const db = await getDB();
   await ensureIndexes(db);
   if (mode === "check") await checkToday(db);
+  else if (mode === "upload") await uploadJob(db, process.argv[3] || process.env.UPLOAD_ID);
   else await ingest(db);
 }
 

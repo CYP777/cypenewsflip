@@ -3,7 +3,7 @@ const { Schema } = mongoose;
 
 const jobSchema = new Schema(
   {
-    type: { type: String, enum: ["ingest"], required: true },
+    type: { type: String, enum: ["ingest", "upload"], required: true },
     status: { type: String, enum: ["running", "succeeded", "failed"], default: "running" },
     startedAt: { type: Date, required: true },
     finishedAt: Date,

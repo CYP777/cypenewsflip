@@ -7,6 +7,7 @@
   "scripts": {
     "ingest": "node --env-file=.env src/index.js",
     "check": "node --env-file=.env src/index.js check",
+    "upload": "node --env-file=.env src/index.js upload",
     "test:dates": "node src/tests/date.test.js"
   },
   "engines": {

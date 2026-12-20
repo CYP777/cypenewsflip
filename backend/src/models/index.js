@@ -7,4 +7,4 @@ export { default as Issue } from "./Issue.js";
 export { default as Job } from "./Job.js";
 export { default as AuditLog } from "./AuditLog.js";
 export { default as Setting } from "./Setting.js";
-export { default as ReadingProgress } from "./ReadingProgress.js";
+export { default as ReadingProgress } from "./ReadingProgress.js";export { default as Upload } from "./Upload.js";
