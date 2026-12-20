@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { DEV_USER, isDevRequest } from "../auth/dev.js";
 import { client, getOidcConfig } from "../auth/oidc.js";
 import { cookieOptions, endSession, findSession, startSession } from "../auth/session.js";
 import { User } from "../models/index.js";
@@ -80,10 +81,11 @@ router.get("/callback", async (req, res, next) => {
 // GET /api/auth/me
 router.get("/me", async (req, res, next) => {
   try {
+    res.set("Cache-Control", "no-store");
+    if (isDevRequest(req)) return res.json(DEV_USER);
     const session = await findSession(req);
     if (!session) return res.status(401).json({ error: "login_required" });
     const { _id, email, firstName, lastName, role } = session.userId;
-    res.set("Cache-Control", "no-store");
     res.json({ id: _id, email, firstName, lastName, role });
   } catch (e) {
     next(e);
