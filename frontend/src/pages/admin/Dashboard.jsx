@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
   AlertTriangle,
@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loading } from "@/components/Status";
-import { listAdminIssues, listJobs, reprocessIssue, updateIssue } from "@/api";
+import { listAdminIssues, listJobs, listUploads, reprocessIssue, updateIssue } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
 import { addMonths, currentMonth, formatMonth, formatShortDate, ISO_MONTH } from "@/lib/date";
 import { cn } from "@/lib/utils";
@@ -34,6 +34,7 @@ const toLocalInput = (d) => {
 
 const ERRORS = {
   403: "บัญชีนี้ไม่มีสิทธิ์เข้าหน้าผู้ดูแล",
+  409: "ฉบับนี้กำลังประมวลผลอยู่ รอให้เสร็จก่อน",
   404: "ไม่พบฉบับนี้แล้ว กรุณารีเฟรชหน้า",
 };
 const errorText = (e) => ERRORS[e?.status] ?? "ทำรายการไม่สำเร็จ กรุณาลองใหม่";
@@ -43,6 +44,7 @@ export default function Dashboard() {
   const thisMonth = currentMonth();
   const month = ISO_MONTH.test(params.get("month") ?? "") ? params.get("month") : thisMonth;
   const [reload, setReload] = useState(0);
+  const [uploadsKey, setUploadsKey] = useState(0);
 
   useEffect(() => {
     document.title = "ผู้ดูแล · CypFlip";
@@ -66,11 +68,14 @@ export default function Dashboard() {
 
       <main className="mx-auto flex max-w-6xl flex-col gap-6 p-4">
         <FlowStatus reloadKey={reload} onReload={() => setReload((n) => n + 1)} />
+        {/* งานอัปโหลดเสร็จ: โหลดสถานะ Flow และรายการฉบับใหม่ให้เห็นเวอร์ชันล่าสุด */}
+        <UploadsPanel reloadKey={uploadsKey} onSettled={() => setReload((n) => n + 1)} />
         <IssueTable
           month={month}
           thisMonth={thisMonth}
           reloadKey={reload}
           onMonth={(m) => setParams({ month: m })}
+          onRequeued={() => setUploadsKey((n) => n + 1)}
         />
       </main>
     </div>
@@ -116,6 +121,7 @@ function FlowStatus({ reloadKey, onReload }) {
                 <li key={j.id} className="flex items-center gap-2">
                   <JobBadge status={j.status} />
                   <span className="tabular-nums">{formatDateTime(j.startedAt)}</span>
+                  <span className="text-muted-foreground">{JOB_TYPE[j.type] ?? j.type}</span>
                   <span className="ml-auto text-muted-foreground">
                     {j.results.length} ไฟล์
                     {j.failures.length > 0 && <span className="text-destructive"> · ล้มเหลว {j.failures.length}</span>}
@@ -130,6 +136,8 @@ function FlowStatus({ reloadKey, onReload }) {
     </section>
   );
 }
+
+const JOB_TYPE = { ingest: "รอบดึงจาก Drive", upload: "อัปโหลดจากหน้า Admin" };
 
 function JobBadge({ status }) {
   const s = JOB_STATUS[status] ?? JOB_STATUS.failed;
@@ -148,7 +156,7 @@ function LatestJob({ job }) {
       <div className="flex flex-wrap items-center gap-2">
         <JobBadge status={job.status} />
         <span className="text-sm text-muted-foreground">
-          เริ่ม {formatDateTime(job.startedAt)}
+          {JOB_TYPE[job.type] ?? job.type} · เริ่ม {formatDateTime(job.startedAt)}
           {job.finishedAt && ` · จบ ${formatDateTime(job.finishedAt)}`}
           {job.attempt > 0 && ` · retry ครั้งที่ ${job.attempt}`}
         </span>
@@ -204,6 +212,66 @@ function Stat({ label, value, tone }) {
   );
 }
 
+// ---------- งานอัปโหลดจากหน้า Admin ----------
+
+const UPLOAD_STATUS = {
+  queued: { label: "รอคิว", className: "bg-muted text-muted-foreground" },
+  processing: { label: "กำลังแปลงไฟล์", className: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300" },
+  done: { label: "เสร็จแล้ว", className: "bg-brand-soft text-brand" },
+  failed: { label: "ล้มเหลว", className: "bg-destructive/10 text-destructive" },
+};
+const POLL_MS = 5000;
+
+function UploadsPanel({ reloadKey, onSettled }) {
+  const [tick, setTick] = useState(0);
+  const { data } = useFetch(`uploads:${reloadKey}:${tick}`, () => listUploads(5));
+  // เก็บผลล่าสุดไว้แสดงระหว่างโหลดรอบใหม่ (ไม่ให้กระพริบทุก 5 วินาที)
+  const [uploads, setUploads] = useState(null);
+  if (data && data !== uploads) setUploads(data);
+  const active = uploads?.some((u) => u.status === "queued" || u.status === "processing");
+
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setTick((n) => n + 1), POLL_MS);
+    return () => clearInterval(t);
+  }, [active]);
+
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (wasActive.current && !active) onSettled();
+    wasActive.current = Boolean(active);
+  }, [active, onSettled]);
+
+  if (!uploads?.length) return null;
+  return (
+    <section aria-labelledby="uploads-heading" className="rounded-xl border bg-background p-4">
+      <h2 id="uploads-heading" className="mb-3 text-base font-semibold">
+        อัปโหลดล่าสุด
+      </h2>
+      <ul className="divide-y text-sm">
+        {uploads.map((u) => {
+          const s = UPLOAD_STATUS[u.status] ?? UPLOAD_STATUS.failed;
+          return (
+            <li key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+              <span className="font-medium">{formatShortDate(u.issueDate)}</span>
+              <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", s.className)}>
+                {u.status === "processing" && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+                {s.label}
+              </span>
+              <span className="text-muted-foreground">
+                {u.fileCount} ไฟล์ · {(u.totalSize / 1024 / 1024).toFixed(1)} MB
+                {u.status === "done" && ` · v${u.version} · ${u.pageCount} หน้า`}
+              </span>
+              <span className="ml-auto text-xs text-muted-foreground tabular-nums">{formatDateTime(u.createdAt)}</span>
+              {u.error && <p className="w-full text-xs text-destructive">{u.error}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 // ---------- รายการฉบับ ----------
 
 function issueState(it) {
@@ -212,7 +280,7 @@ function issueState(it) {
   return { label: "เผยแพร่แล้ว", className: "bg-brand-soft text-brand" };
 }
 
-function IssueTable({ month, thisMonth, reloadKey, onMonth }) {
+function IssueTable({ month, thisMonth, reloadKey, onMonth, onRequeued }) {
   const { data, error } = useFetch(`issues:${month}:${reloadKey}`, () => listAdminIssues(month));
   // ผลจากการแก้แต่ละฉบับ ทับข้อมูลที่โหลดมา (ไม่ต้องโหลดทั้งเดือนใหม่)
   const [patched, setPatched] = useState({});
@@ -257,7 +325,7 @@ function IssueTable({ month, thisMonth, reloadKey, onMonth }) {
       ) : (
         <ul className="divide-y">
           {issues.map((it) => (
-            <IssueRow key={it.issueDate} issue={it} onChange={onChange} />
+            <IssueRow key={it.issueDate} issue={it} onChange={onChange} onRequeued={onRequeued} />
           ))}
         </ul>
       )}
@@ -265,7 +333,7 @@ function IssueTable({ month, thisMonth, reloadKey, onMonth }) {
   );
 }
 
-function IssueRow({ issue, onChange }) {
+function IssueRow({ issue, onChange, onRequeued }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -292,9 +360,12 @@ function IssueRow({ issue, onChange }) {
     run(() => updateIssue(issue.issueDate, { status: unpublished ? "ready" : "unpublished" }));
   };
 
-  const reprocess = () => {
-    if (!confirm(`ประมวลผลฉบับ ${issue.issueDate} ใหม่จากไฟล์ใน Google Drive ในรอบถัดไปของ worker?`)) return;
-    run(() => reprocessIssue(issue.issueDate));
+  const reprocess = async () => {
+    const msg = issue.fromUpload
+      ? `ประมวลผลฉบับ ${issue.issueDate} ใหม่จากไฟล์ที่อัปโหลดไว้ตอนนี้เลย?`
+      : `ประมวลผลฉบับ ${issue.issueDate} ใหม่จากไฟล์ใน Google Drive ในรอบถัดไปของ worker?`;
+    if (!confirm(msg)) return;
+    if ((await run(() => reprocessIssue(issue.issueDate))) && issue.fromUpload) onRequeued();
   };
 
   const saveSchedule = async (e) => {

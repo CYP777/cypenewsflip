@@ -47,3 +47,24 @@ export const listJobs = (limit = 10) => get(`/api/admin/jobs?limit=${limit}`);
 export const listAdminIssues = (month) => get(`/api/admin/issues?month=${month}`);
 export const updateIssue = (date, changes) => request(`/api/admin/issues/${date}`, { method: "PATCH", body: changes });
 export const reprocessIssue = (date) => request(`/api/admin/issues/${date}/reprocess`, { method: "POST", body: {} });
+export const listUploads = (limit = 10) => get(`/api/admin/uploads?limit=${limit}`);
+export const createUpload = (body) => request("/api/admin/uploads", { method: "POST", body });
+export const submitUpload = (id) => request(`/api/admin/uploads/${id}/submit`, { method: "POST", body: {} });
+
+// PUT ไฟล์ขึ้น R2 ตรง ๆ ด้วย signed URL (ใช้ XHR เพื่อดูความคืบหน้า)
+export function putFile(url, file, contentType, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.upload.onprogress = (e) => onProgress?.(e.loaded);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      const err = new Error("put_failed");
+      err.status = xhr.status;
+      reject(err);
+    };
+    xhr.onerror = () => reject(new Error("put_failed"));
+    xhr.send(file);
+  });
+}

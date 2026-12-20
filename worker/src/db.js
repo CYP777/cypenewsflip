@@ -20,4 +20,5 @@ export async function ensureIndexes(db) {
   await db.collection("issues").createIndex({ status: 1, publishAt: -1 });
   await db.collection("jobs").createIndex({ type: 1, startedAt: -1 });
   await db.collection("auditLogs").createIndex({ targetType: 1, targetId: 1, at: -1 });
+  await db.collection("uploads").createIndex({ status: 1, issueDate: 1 });
 }
