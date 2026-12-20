@@ -117,7 +117,7 @@ Google Drive ──(ตี 1)──> Worker (Cloud Run Job) ──> R2 (ภา�
 6. ฉบับที่มาจากการอัปโหลด: ไฟล์ใน Drive ของวันเดียวกันจะใช้แทนก็ต่อเมื่อแก้ไขหลังการอัปโหลด และ "ประมวลผลใหม่" ใช้ไฟล์ชุดเดิมใน R2
 
 ต้องตั้งก่อนใช้จริง:
-- CORS ของ bucket R2 ให้ PUT จากโดเมนหน้าเว็บ: `npm run r2:cors` ใน `backend/` (อ่าน `CORS_ORIGINS`)
+- CORS ของ bucket R2 ให้ PUT จากโดเมนหน้าเว็บ: ตั้งใน Cloudflare Dashboard (R2 > bucket > Settings > CORS Policy) หรือ `npm run r2:cors` ใน `backend/` ด้วย token สิทธิ์ Admin Read & Write (token ของ backend แก้ค่า bucket ไม่ได้)
 - `WORKER_JOB` ของ API และให้ service account ของ API มี `run.jobs.runWithOverrides` เฉพาะ job ของ worker
 - Lifecycle rule ลบ `uploads/` ที่ค้าง (อัปไม่เสร็จ) เช่น 30 วัน
 
