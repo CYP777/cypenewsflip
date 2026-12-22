@@ -238,7 +238,7 @@ function PageJump({ current, total, onJump }) {
 const SINGLE_QUERY = "(orientation: portrait), (max-width: 1023px)";
 const defaultLayout = () => (window.matchMedia(SINGLE_QUERY).matches ? "single" : "double");
 
-export default function Flipbook({ issueDate, pages, viewer }) {
+export default function Flipbook({ issueId, issueDate, pages, viewer }) {
   const [index, setIndex] = useState(0);
   const [zoomLevel, setZoomLevel] = useState(0);
   const [layout, setLayout] = useState(defaultLayout);
@@ -272,13 +272,13 @@ export default function Flipbook({ issueDate, pages, viewer }) {
     (pageNo, size) => {
       const key = `${pageNo}:${size}`;
       if (!cache.current.has(key)) {
-        const p = getPageImageUrl(issueDate, pageNo, size).then(loadImage);
+        const p = getPageImageUrl(issueId, pageNo, size).then(loadImage);
         p.catch(() => cache.current.delete(key));
         cache.current.set(key, p);
       }
       return cache.current.get(key);
     },
-    [issueDate]
+    [issueId]
   );
 
   // เวลาที่เปิดอ่าน ใส่ในลายน้ำไว้สืบย้อน

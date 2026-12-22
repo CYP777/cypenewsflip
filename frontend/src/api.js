@@ -36,18 +36,27 @@ export async function logout() {
 }
 
 export const getMe = () => get("/api/auth/me");
-export const listIssues = (month) => get(`/api/issues?month=${month}`);
+export const listIssues = (month, category) =>
+  get(`/api/issues?${new URLSearchParams({ month, ...(category ? { category } : {}) })}`);
+export const listCategories = () => get("/api/issues/categories");
 export const getLatestIssue = () => get("/api/issues/latest");
-export const getIssuePages = (date) => get(`/api/issues/${date}/pages`);
-export const getPageImageUrl = (date, pageNo, size = "read") =>
-  get(`/api/issues/${date}/pages/${pageNo}?size=${size}`).then((r) => r.url);
+export const getIssuePages = (id) => get(`/api/issues/${encodeURIComponent(id)}/pages`);
+export const getPageImageUrl = (id, pageNo, size = "read") =>
+  get(`/api/issues/${encodeURIComponent(id)}/pages/${pageNo}?size=${size}`).then((r) => r.url);
 
 // Admin
 export const listJobs = (limit = 10) => get(`/api/admin/jobs?limit=${limit}`);
 export const listAdminIssues = (month) => get(`/api/admin/issues?month=${month}`);
-export const updateIssue = (date, changes) => request(`/api/admin/issues/${date}`, { method: "PATCH", body: changes });
-export const reprocessIssue = (date) => request(`/api/admin/issues/${date}/reprocess`, { method: "POST", body: {} });
-export const listUploads = (limit = 10) => get(`/api/admin/uploads?limit=${limit}`);
+export const updateIssue = (id, changes) => request(`/api/admin/issues/${id}`, { method: "PATCH", body: changes });
+// สั่ง worker ดึงไฟล์จาก Google Drive ทันที -> { triggered }
+export const runIngest = () => request("/api/admin/ingest", { method: "POST", body: {} });
+export const reprocessIssue =(id) => request(`/api/admin/issues/${id}/reprocess`, { method: "POST", body: {} });
+// งานอัปโหลดของผู้ใช้คนนี้ทีละหน้า -> { items, total, page, limit }
+export const listUploads = (page = 1, limit = 10, { trash = false } = {}) =>
+  get(`/api/admin/uploads?${new URLSearchParams({ page, limit, ...(trash && { trash: 1 }) })}`);
+// ฉบับที่แก้ไขล่าสุดทีละหน้า source: "drive" | "upload" | undefined (ทั้งหมด) -> { items, total, page, limit }
+export const listRecentIssues = (page = 1, limit = 10, { source } = {}) =>
+  get(`/api/admin/recent?${new URLSearchParams({ page, limit, ...(source && { source }) })}`);
 // ขอ signed URL ของไฟล์เดียว -> { key, putUrl }
 export const requestUploadUrl = (file) => request("/api/admin/upload-files", { method: "POST", body: file });
 // รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker แปลงเป็นฉบับ

@@ -18,7 +18,7 @@ export default function App() {
         <Route path="admin/create" element={<CreateFlip />} />
         <Route element={<AppLayout />}>
           <Route index element={<Latest />} />
-          <Route path="issues/:date" element={<Reader />} />
+          <Route path="issues/:id" element={<Reader />} />
           <Route path="archive" element={<Archive />} />
           <Route path="*" element={<NotFound />} />
         </Route>
