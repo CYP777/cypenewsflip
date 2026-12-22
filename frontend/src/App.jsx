@@ -5,7 +5,7 @@ import Archive from "./pages/user/Archive.jsx";
 import Latest from "./pages/user/Latest.jsx";
 import Reader from "./pages/user/Reader.jsx";
 import NotFound from "./pages/NotFound.jsx";
-import CreateFlip from "./pages/admin/CreateFlip.jsx";
+import CreateFlip from "./pages/admin/flipbook/CreateFlip.jsx";
 import Home from "./pages/admin/dashboard/Home.jsx";
 import Folder from "./pages/admin/dashboard/Folder.jsx";
 import "./App.css";
