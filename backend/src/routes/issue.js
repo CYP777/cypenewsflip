@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
 import { requireMember } from '../middleware/requireMember.js';
@@ -18,33 +19,51 @@ const pageLimiter = rateLimitPerMember({
 
 // ฉบับที่เผยแพร่แล้ว
 const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
-const findIssue = (date) =>
-  Issue.findOne({ issueDate: date, ...visible() }, { issueDate: 1, pageCount: 1, pages: 1 }).lean();
+// :id เป็น id ของเอกสาร หรือวันที่ (ลิงก์เดิม /issues/YYYY-MM-DD = หนังสือพิมพ์รายวันของวันนั้น)
+const issueKey = (id) =>
+  mongoose.isObjectIdOrHexString(id) ? { _id: id } : ISO_DATE.test(id) ? { issueDate: id, daily: true } : null;
+const findIssue = (key) =>
+  Issue.findOne({ ...key, ...visible() }, { issueDate: 1, issueTitle: 1, category: 1, pageCount: 1, pages: 1 }).lean();
 
-// GET /api/issues?month=2026-11&limit=31
+const LIST_FIELDS = { issueDate: 1, issueTitle: 1, category: 1, pageCount: 1, cover: 1 };
+const NEWEST = { issueDate: -1, publishAt: -1 };
+const toListItem = async (it) => ({
+  id: it._id,
+  issueDate: it.issueDate,
+  issueTitle: it.issueTitle ?? null,
+  category: it.category ?? null,
+  pageCount: it.pageCount,
+  coverThumbUrl: await signGet(it.cover.thumb, SIGNED_URL_TTL),
+});
+
+// GET /api/issues?month=2026-11&category=...&limit=100
 router.get("/", requireMember, async (req, res, next) => {
   try {
     const filter = visible();
-    if (req.query.month) {
-      if (!ISO_MONTH.test(req.query.month)) return res.status(400).json({ error: "invalid month" });
-      filter.issueDate = { $regex: `^${req.query.month}-` };
+    const { month, category } = req.query;
+    if (month) {
+      if (!ISO_MONTH.test(month)) return res.status(400).json({ error: "invalid month" });
+      filter.issueDate = { $regex: `^${month}-` };
     }
-    const limit = Math.min(Number(req.query.limit) || 31, 100);
+    if (category) {
+      if (typeof category !== "string") return res.status(400).json({ error: "invalid_category" });
+      filter.category = category;
+    }
+    const limit = Math.min(Number(req.query.limit) || 100, 200);
 
-    const list = await Issue.find(filter, { issueDate: 1, pageCount: 1, cover: 1 })
-      .sort({ issueDate: -1 })
-      .limit(limit)
-      .lean();
+    const list = await Issue.find(filter, LIST_FIELDS).sort(NEWEST).limit(limit).lean();
+    res.json(await Promise.all(list.map(toListItem)));
+  }
+  catch (e) {
+    next(e);
+  }
+});
 
-    res.json(
-      await Promise.all(
-        list.map(async (li) => ({
-          issueDate: li.issueDate,
-          pageCount: li.pageCount,
-          coverThumbUrl: await signGet(li.cover.thumb, SIGNED_URL_TTL),
-        }))
-      )
-    );
+// GET /api/issues/categories  หมวดหมู่ที่มีเอกสารเผยแพร่อยู่
+router.get("/categories", requireMember, async (_req, res, next) => {
+  try {
+    const list = await Issue.distinct("category", visible());
+    res.json(list.filter(Boolean).sort((a, b) => a.localeCompare(b, "th")));
   }
   catch (e) {
     next(e);
@@ -54,30 +73,23 @@ router.get("/", requireMember, async (req, res, next) => {
 // GET /api/issues/latest
 router.get("/latest", requireMember, async (_req, res, next) => {
   try {
-    const latest = await Issue.findOne(visible(), { issueDate: 1, pageCount: 1, cover: 1 })
-      .sort({ issueDate: -1 })
-      .lean();
+    const latest = await Issue.findOne(visible(), LIST_FIELDS).sort(NEWEST).lean();
     if (!latest) return res.status(404).json({ error: "no_issue" });
-
-    res.json({
-      issueDate: latest.issueDate,
-      pageCount: latest.pageCount,
-      coverThumbUrl: await signGet(latest.cover.thumb, SIGNED_URL_TTL),
-    });
+    res.json(await toListItem(latest));
   }
   catch (e) {
     next(e);
   }
 });
 
-// GET /api/issues/:date/pages
+// GET /api/issues/:id/pages
 // คืนเฉพาะข้อมูลหน้าและ thumb ส่วนภาพ read/zoom ต้องขอทีละหน้า (ดู route ถัดไป)
-router.get("/:date/pages", requireMember, async (req, res, next) => {
+router.get("/:id/pages", requireMember, async (req, res, next) => {
   try {
-    const { date } = req.params;
-    if (!ISO_DATE.test(date)) return res.status(400).json({ error: "invalid_date" });
+    const key = issueKey(req.params.id);
+    if (!key) return res.status(404).json({ error: "not_found" });
 
-    const issue = await findIssue(date);
+    const issue = await findIssue(key);
     if (!issue) return res.status(404).json({ error: "not_found" });
 
     const pages = await Promise.all(
@@ -89,25 +101,33 @@ router.get("/:date/pages", requireMember, async (req, res, next) => {
       }))
     );
     res.set("Cache-Control", "no-store");
-    res.json({ issueDate: issue.issueDate, pageCount: issue.pageCount, viewer: req.member.label, pages });
+    res.json({
+      id: issue._id,
+      issueDate: issue.issueDate,
+      issueTitle: issue.issueTitle ?? null,
+      category: issue.category ?? null,
+      pageCount: issue.pageCount,
+      viewer: req.member.label,
+      pages,
+    });
   }
   catch (e) {
     next(e);
   }
 });
 
-// GET /api/issues/:date/pages/:pageNo?size=read|zoom
+// GET /api/issues/:id/pages/:pageNo?size=read|zoom
 // เซ็น URL ให้ทีละหน้า อายุสั้น และจำกัดจำนวนครั้งต่อสมาชิก
-router.get("/:date/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
+router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
   try {
-    const { date } = req.params;
+    const key = issueKey(req.params.id);
     const pageNo = Number(req.params.pageNo);
     const size = req.query.size ?? "read";
-    if (!ISO_DATE.test(date)) return res.status(400).json({ error: "invalid_date" });
+    if (!key) return res.status(404).json({ error: "not_found" });
     if (!Number.isInteger(pageNo) || pageNo < 1) return res.status(400).json({ error: "invalid_page" });
     if (!PAGE_SIZES.has(size)) return res.status(400).json({ error: "invalid_size" });
 
-    const issue = await findIssue(date);
+    const issue = await findIssue(key);
     const page = issue?.pages.find((p) => p.pageNo === pageNo);
     if (!page) return res.status(404).json({ error: "not_found" });
 

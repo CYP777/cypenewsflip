@@ -19,9 +19,13 @@ const sourceFileFields = {
 
 const issueSchema = new Schema(
   {
-    issueDate: { type: String, required: true, unique: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+    // วันที่ของเอกสาร ใช้เรียงและแบ่งตามเดือน (อัปโหลดจากหน้า Admin = วันที่อัปโหลด)
+    issueDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+    // หนังสือพิมพ์รายวันจาก Google Drive: วันละฉบับ (ไฟล์ใหม่ของวันเดิมแทนที่ฉบับเดิม)
+    daily: { type: Boolean, default: false },
     issueNo: String,
     issueTitle: String,
+    category: String,
     status: { type: String, enum: ["ready", "unpublished"], default: "ready" },
     publishAt: { type: Date, required: true },
     pageCount: Number,
@@ -42,5 +46,7 @@ const issueSchema = new Schema(
   { timestamps: true, collection: "issues" }
 );
 issueSchema.index({ status: 1, publishAt: -1 });
+issueSchema.index({ issueDate: -1 });
+issueSchema.index({ issueDate: 1 }, { name: "daily_issueDate", unique: true, partialFilterExpression: { daily: true } });
 
 export default mongoose.model("Issue", issueSchema);

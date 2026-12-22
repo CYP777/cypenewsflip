@@ -148,11 +148,11 @@ Google Drive ──(ตี 1)──> Worker (Cloud Run Job) ──> R2 (ภา�
 | `packages` | แพ็กเกจ | ราคาเป็น Decimal128 |
 | `orders` | คำสั่งซื้อ/ชำระเงิน | `gatewayRef` ห้ามซ้ำ กัน webhook ซ้ำ |
 | `subscriptions` | สิทธิ์การอ่าน | 1 order ให้สิทธิ์ได้ครั้งเดียว |
-| `issues` | ฉบับ + หน้า (ซ้อนอยู่ข้างใน) + ประวัติไฟล์ | worker เป็นคนเขียน, `issueDate` = `YYYY-MM-DD` |
+| `issues` | ฉบับ + หน้า (ซ้อนอยู่ข้างใน) + ประวัติไฟล์ | worker เป็นคนเขียน, คีย์ด้วย `_id`; `issueDate` = `YYYY-MM-DD` ใช้เรียง/แบ่งเดือน; `daily: true` = หนังสือพิมพ์รายวันจาก Drive (unique ต่อวัน) |
 | `jobs` | ผลการรัน worker | ใช้ `failures` (Mongoose สงวนชื่อ `errors`) |
 | `auditLogs` | ประวัติการแก้ไขทุกอย่าง | `targetType` + `targetId` |
 | `settings` | ค่าระบบ เช่น ค่า Default ของ Flipbook | |
-| `readingProgress` | หน้าที่อ่านค้างไว้ | unique (`userId`, `issueDate`) |
+| `readingProgress` | หน้าที่อ่านค้างไว้ | unique (`userId`, `issueId`) |
 
 Articles และ Hotspots เพิ่มในเฟส 2
 

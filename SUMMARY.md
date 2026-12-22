@@ -54,15 +54,15 @@ Google Drive ──(ตี 1)──> Worker (Cloud Run Job) ──> R2 (WebP, pr
 
 - `GET /api/admin/jobs` ดูผลการรัน worker
 - `GET /api/admin/issues?month=` ดูรายการฉบับในเดือนนั้น
-- `PATCH /api/admin/issues/:date` ถอนหรือเผยแพร่ใหม่ (`unpublished` / `ready`) และเลื่อนเวลา `publishAt` ทุกครั้งบันทึกลง audit log
-- `POST /api/admin/issues/:date/reprocess` ประมวลผลใหม่ ถ้าฉบับนั้นมาจากการอัปโหลดจะใช้ไฟล์ชุดเดิมใน R2
+- `PATCH /api/admin/issues/:id` ถอนหรือเผยแพร่ใหม่ (`unpublished` / `ready`) และเลื่อนเวลา `publishAt` ทุกครั้งบันทึกลง audit log
+- `POST /api/admin/issues/:id/reprocess` ประมวลผลใหม่ ถ้าฉบับนั้นมาจากการอัปโหลดจะใช้ไฟล์ชุดเดิมใน R2
 
 ## Flow ที่ 4: ผู้อ่าน
 
 1. กดลิงก์จากเว็บเดิม จะมาที่ `/` (ฉบับล่าสุด), `/issues/YYYY-MM-DD` หรือ `/archive?month=YYYY-MM`
 2. ถ้ายังไม่ login จะถูกพาไป OAuth ขององค์กร แล้วกลับมาที่ฉบับเดิมด้วย return URL
 3. การเช็กสิทธิ์สมาชิกยังไม่มี: ตอนนี้ `requireMember` มีเพียง rate limit และข้อมูลสมาชิก ส่วนการเช็กว่ามีแพ็กเกจหรือไม่อยู่ในงาน P1.10
-4. หน้าอ่านขอ signed URL ของภาพทีละหน้า อายุ 5 นาที ผ่าน `GET /api/issues/:date/pages/:pageNo`
+4. หน้าอ่านขอ signed URL ของภาพทีละหน้า อายุ 5 นาที ผ่าน `GET /api/issues/:id/pages/:pageNo`
 
 ## งานถัดไปตามแผน
 

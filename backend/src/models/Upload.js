@@ -5,8 +5,10 @@ const { Schema } = mongoose;
 // queued (กดรวมไฟล์แล้ว ไฟล์อยู่ใน R2 ครบ) -> processing -> done | failed
 const uploadSchema = new Schema(
   {
+    issueId: { type: Schema.Types.ObjectId, required: true }, // เอกสารที่งานนี้สร้าง/ประมวลผลใหม่
     issueDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
     issueTitle: { type: String, trim: true, maxlength: 200 },
+    category: { type: String, trim: true, maxlength: 100 },
     publishAt: { type: Date, required: true },
     files: [
       new Schema(
@@ -26,10 +28,12 @@ const uploadSchema = new Schema(
     submittedAt: Date,
     startedAt: Date,
     finishedAt: Date,
+    deletedAt: { type: Date, default: null }, // ไม่ใช่ null = อยู่ในถังขยะ
   },
   { timestamps: true, collection: "uploads" }
 );
-uploadSchema.index({ status: 1, issueDate: 1 });
+uploadSchema.index({ status: 1, issueId: 1 });
 uploadSchema.index({ createdAt: -1 });
+uploadSchema.index({ createdBy: 1, createdAt: -1 });
 
 export default mongoose.model("Upload", uploadSchema);

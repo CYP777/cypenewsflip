@@ -33,6 +33,9 @@ const IMAGE_FORMATS = new Set(["jpeg", "png", "webp"]);
 // งานอัปโหลดที่ค้างสถานะ processing นานกว่านี้ถือว่า worker ตายกลางทาง ให้รอบถัดไปทำใหม่
 const STALE_UPLOAD_MS = 60 * 60 * 1000;
 const SYSTEM_ACTOR = { type: "system", id: "ingest-job" };
+// หมวดหมู่ของหนังสือพิมพ์รายวันที่ดึงจาก Google Drive
+const DAILY_CATEGORY = "หนังสือพิมพ์รายวัน";
+const issueLabel = (r) => r.issueTitle || r.issueDate;
 
 let driveClient;
 function drive() {
@@ -135,8 +138,13 @@ const webp = (src, width) =>
 // ---------- สร้างฉบับ ----------
 
 // เอาไฟล์ต้นฉบับทุกไฟล์มาเรียงเป็นหน้าตามลำดับ (ไม่ต้องรวมเป็น PDF ก่อน ภาพจึงไม่ถูกบีบอัดซ้ำ)
-// แปลงเป็นภาพ อัปขึ้น R2 เป็นเวอร์ชันใหม่ แล้วบันทึกฉบับ + audit log
-async function buildIssue(db, { issueDate, sources, existing, sourceFile, work, actor, publishAt, issueTitle }) {
+// แปลงเป็นภาพ อัปขึ้น R2 เป็นเวอร์ชันใหม่ แล้วบันทึกเอกสาร + audit log
+// issueId: id ของเอกสาร (ไม่มี = เอกสารใหม่) daily: หนังสือพิมพ์รายวันจาก Drive
+async function buildIssue(
+  db,
+  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle }
+) {
+  const id = existing?._id ?? issueId ?? new ObjectId();
   const counts = [];
   for (const src of sources) counts.push(await inspectSource(src));
   const pageCount = counts.reduce((a, b) => a + b, 0);
@@ -144,7 +152,7 @@ async function buildIssue(db, { issueDate, sources, existing, sourceFile, work, 
 
   // แต่ละเวอร์ชันอยู่คนละโฟลเดอร์ ไฟล์เวอร์ชันเก่าไม่ถูกเขียนทับ (ใช้เป็นประวัติ)
   const version = (existing?.version || 0) + 1;
-  const prefix = `issues/${issueDate}/v${version}`;
+  const prefix = `issues/${id}/v${version}`;
   const pages = [];
   let cover;
 
@@ -178,10 +186,12 @@ async function buildIssue(db, { issueDate, sources, existing, sourceFile, work, 
 
   const now = new Date();
   await db.collection("issues").updateOne(
-    { issueDate },
+    { _id: id },
     {
       $set: {
         issueDate,
+        ...(daily ? { daily: true } : {}),
+        ...(category ? { category } : {}),
         // ถ้าแอดมินถอนการเผยแพร่ไว้ ให้คงสถานะนั้น
         status: existing?.status === "unpublished" ? "unpublished" : "ready",
         // เวลาที่ Admin ตั้งตอนอัปโหลด > เวลาที่เคยเลื่อนไว้ > 05:00 ของวันนั้น
@@ -196,7 +206,7 @@ async function buildIssue(db, { issueDate, sources, existing, sourceFile, work, 
         lastError: null,
         updatedAt: now,
       },
-      $setOnInsert: { createdAt: now },
+      $setOnInsert: { createdAt: now, ...(daily ? {} : { daily: false }) },
       $push: { files: { version, ...sourceFile, storagePrefix: prefix, processedAt: now } },
     },
     { upsert: true }
@@ -206,13 +216,13 @@ async function buildIssue(db, { issueDate, sources, existing, sourceFile, work, 
     actor,
     action: existing ? "issue.replaced" : "issue.created",
     targetType: "issue",
-    targetId: issueDate,
+    targetId: String(id),
     before: existing ? { version: existing.version, md5: existing.sourceFile?.md5 } : null,
     after: { version, md5: sourceFile.md5, pageCount, ...(sourceFile.uploadId ? { uploadId: String(sourceFile.uploadId) } : {}) },
     at: now,
   });
 
-  return { issueDate, version, pageCount };
+  return { issueId: String(id), issueDate, issueTitle: issueTitle ?? existing?.issueTitle ?? null, version, pageCount };
 }
 
 async function withWorkDir(name, fn) {
@@ -228,6 +238,7 @@ async function withWorkDir(name, fn) {
 
 const EXISTING_FIELDS = {
   version: 1,
+  issueTitle: 1,
   status: 1,
   publishAt: 1,
   "sourceFile.md5": 1,
@@ -243,6 +254,8 @@ function processDriveFile(db, file, issueDate, existing) {
     await downloadFile(file.id, pdfPath);
     const result = await buildIssue(db, {
       issueDate,
+      daily: true,
+      category: DAILY_CATEGORY,
       existing,
       work,
       actor: SYSTEM_ACTOR,
@@ -279,7 +292,7 @@ async function claimUpload(db, id, { force = false } = {}) {
 
 async function processUpload(db, upload) {
   const uploads = db.collection("uploads");
-  const { issueDate } = upload;
+  const { issueId } = upload;
   const label =
     upload.files.length === 1 ? upload.files[0].name : `${upload.files[0].name} และอีก ${upload.files.length - 1} ไฟล์`;
 
@@ -296,9 +309,11 @@ async function processUpload(db, upload) {
       const h = createHash("md5");
       for (const src of sources) h.update(await md5File(src.path));
 
-      const existing = await db.collection("issues").findOne({ issueDate }, { projection: EXISTING_FIELDS });
+      const existing = await db.collection("issues").findOne({ _id: issueId }, { projection: EXISTING_FIELDS });
       return buildIssue(db, {
-        issueDate,
+        issueId,
+        issueDate: upload.issueDate,
+        category: upload.category,
         existing,
         work,
         sources,
@@ -323,7 +338,7 @@ async function processUpload(db, upload) {
   } catch (e) {
     await uploads.updateOne({ _id: upload._id }, { $set: { status: "failed", error: e.message, finishedAt: new Date() } });
     // ฉบับเดิม (ถ้ามี) ยังเปิดอ่านได้ตามปกติ แค่ขึ้น error ให้ Admin เห็น
-    await db.collection("issues").updateOne({ issueDate }, { $set: { lastError: e.message, updatedAt: new Date() } });
+    await db.collection("issues").updateOne({ _id: issueId }, { $set: { lastError: e.message, updatedAt: new Date() } });
     e.file = label;
     throw e;
   }
@@ -353,7 +368,7 @@ async function uploadJob(db, id) {
     results.push(await processUpload(db, upload));
   } catch (e) {
     console.error(e);
-    errors.push({ file: e.file, issueDate: upload.issueDate, error: e.message });
+    errors.push({ file: e.file, issueId: String(upload.issueId), issueDate: upload.issueDate, error: e.message });
   }
 
   const status = errors.length ? "failed" : "succeeded";
@@ -364,10 +379,10 @@ async function uploadJob(db, id) {
   console.log(JSON.stringify({ status, results, errors }));
 
   if (errors.length) {
-    await notify(`E-Newspaper: แปลงไฟล์ที่อัปโหลดล้มเหลว (ฉบับ ${upload.issueDate})\n• ${errors[0].error}`);
+    await notify(`E-Newspaper: แปลงไฟล์ที่อัปโหลดล้มเหลว (${issueLabel(upload)})\n• ${errors[0].error}`);
     process.exitCode = 1;
   } else if (process.env.NOTIFY_SUCCESS === "true") {
-    await notify(`E-Newspaper: พร้อมแล้ว ${results[0].issueDate} (${results[0].pageCount} หน้า, อัปโหลดจากหน้า Admin)`);
+    await notify(`E-Newspaper: พร้อมแล้ว ${issueLabel(results[0])} (${results[0].pageCount} หน้า, อัปโหลดจากหน้า Admin)`);
   }
 }
 
@@ -401,7 +416,7 @@ async function ingest(db) {
     }
 
     for (const [issueDate, f] of byDate) {
-      const existing = await db.collection("issues").findOne({ issueDate }, { projection: EXISTING_FIELDS });
+      const existing = await db.collection("issues").findOne({ issueDate, daily: true }, { projection: EXISTING_FIELDS });
       if (existing?.sourceFile?.md5 && existing.sourceFile.md5 === f.md5Checksum) continue; // ไม่เปลี่ยน
       // ฉบับที่ Admin อัปโหลดแทนแล้ว: ใช้ไฟล์จาก Drive เฉพาะเมื่อแก้ไขหลังการอัปโหลดนั้น
       if (existing?.sourceFile?.uploadId && new Date(f.modifiedTime) <= existing.sourceFile.modifiedTime) continue;
@@ -413,7 +428,7 @@ async function ingest(db) {
         console.error(`failed ${f.name}`, e);
         errors.push({ file: f.name, issueDate, error: e.message });
         await db.collection("issues").updateOne(
-          { issueDate },
+          { issueDate, daily: true },
           { $set: { lastError: e.message, updatedAt: new Date() } }
         );
       }
@@ -434,11 +449,11 @@ async function ingest(db) {
       const upload = await claimUpload(db, _id);
       if (!upload) continue;
       try {
-        console.log(`processing upload ${_id} -> ${upload.issueDate}`);
+        console.log(`processing upload ${_id} -> ${upload.issueId}`);
         results.push(await processUpload(db, upload));
       } catch (e) {
         console.error(`failed upload ${_id}`, e);
-        errors.push({ file: e.file, issueDate: upload.issueDate, error: e.message });
+        errors.push({ file: e.file, issueId: String(upload.issueId), issueDate: upload.issueDate, error: e.message });
       }
     }
   } catch (e) {
@@ -463,7 +478,7 @@ async function ingest(db) {
     await notify(`E-Newspaper: ข้ามไฟล์ที่ชื่อไม่ถูกต้อง\n${skipped.map((s) => `• ${s.file}`).join("\n")}`);
   }
   if (results.length && process.env.NOTIFY_SUCCESS === "true") {
-    await notify(`E-Newspaper: พร้อมแล้ว ${results.map((r) => `${r.issueDate} (${r.pageCount} หน้า)`).join(", ")}`);
+    await notify(`E-Newspaper: พร้อมแล้ว ${results.map((r) => `${issueLabel(r)} (${r.pageCount} หน้า)`).join(", ")}`);
   }
 }
 
@@ -472,7 +487,7 @@ async function ingest(db) {
 async function checkToday(db) {
   const issueDate = todayInBangkok();
   const issue = await db.collection("issues").findOne(
-    { issueDate },
+    { issueDate, daily: true },
     { projection: { status: 1, pageCount: 1, lastError: 1 } }
   );
 
