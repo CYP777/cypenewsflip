@@ -20,9 +20,20 @@ function loadImage(url) {
   return img.decode().then(() => img);
 }
 
-function drawWatermark(ctx, w, h, text) {
+// ลายน้ำ { text, mode } หรือ null (ไม่ใส่)
+//   visible: เห็นชัด
+//   hidden:  จางมาก (ราว 2%) อ่านได้ตามปกติ แต่ภาพที่แคปไปยังดึงกลับได้ด้วยการเร่ง contrast/levels
+//            สลับขาว/ดำทีละแถวให้ติดทั้งบนพื้นสว่างและพื้นมืด
+const WATERMARK_STYLE = {
+  visible: ["rgba(0, 0, 0, 0.09)"],
+  hidden: ["rgba(0, 0, 0, 0.02)", "rgba(255, 255, 255, 0.02)"],
+};
+
+function drawWatermark(ctx, w, h, watermark) {
+  if (!watermark) return;
+  const { text, mode } = watermark;
+  const colors = WATERMARK_STYLE[mode] ?? WATERMARK_STYLE.hidden;
   ctx.save();
-  ctx.fillStyle = "rgba(0, 0, 0, 0.09)";
   ctx.font = `600 ${Math.max(14, w / 28)}px sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -33,6 +44,7 @@ function drawWatermark(ctx, w, h, text) {
   const span = Math.hypot(w, h);
   for (let y = -span / 2, row = 0; y < span / 2; y += stepY, row++) {
     const offset = row % 2 ? stepX / 2 : 0;
+    ctx.fillStyle = colors[row % colors.length];
     for (let x = -span / 2 - offset; x < span / 2; x += stepX) ctx.fillText(text, x, y);
   }
   ctx.restore();
@@ -238,7 +250,7 @@ function PageJump({ current, total, onJump }) {
 const SINGLE_QUERY = "(orientation: portrait), (max-width: 1023px)";
 const defaultLayout = () => (window.matchMedia(SINGLE_QUERY).matches ? "single" : "double");
 
-export default function Flipbook({ issueId, issueDate, pages, viewer }) {
+export default function Flipbook({ issueId, issueDate, pages, viewer, watermarkMode = "hidden" }) {
   const [index, setIndex] = useState(0);
   const [zoomLevel, setZoomLevel] = useState(0);
   const [layout, setLayout] = useState(defaultLayout);
@@ -283,7 +295,10 @@ export default function Flipbook({ issueId, issueDate, pages, viewer }) {
 
   // เวลาที่เปิดอ่าน ใส่ในลายน้ำไว้สืบย้อน
   const [openedAt] = useState(() => new Date().toLocaleString("th-TH"));
-  const watermark = `${viewer} · ${issueDate} · ${openedAt}`;
+  const watermark = useMemo(
+    () => (watermarkMode === "none" ? null : { text: `${viewer} · ${issueDate} · ${openedAt}`, mode: watermarkMode }),
+    [viewer, issueDate, openedAt, watermarkMode]
+  );
   const ctx = useMemo(
     () => ({ fetchImage, current: index, watermark, total: pages.length }),
     [fetchImage, index, watermark, pages.length]

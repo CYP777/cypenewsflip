@@ -16,6 +16,13 @@
   <form id="f">
     <label>slug เอกสาร <input name="doc" value="2026-12-17" required /></label>
     <label>ลายน้ำ (name) <input name="name" value="ผู้อ่านทดสอบ" /></label>
+    <label>ลายน้ำ (wm)
+      <select name="wm">
+        <option value="hidden">hidden (มองไม่เห็น)</option>
+        <option value="visible">visible</option>
+        <option value="none">none (ไม่ใส่)</option>
+      </select>
+    </label>
     <label>อายุ token (วินาที) <input name="ttl" type="number" min="1" value="900" /></label>
     <label>token ให้อ่าน slug <input name="tokenDoc" placeholder="(เว้นว่าง = ตรงกับเอกสาร)" /></label>
     <label><span><input name="deny" type="checkbox" /> ไม่ส่ง token</span></label>
@@ -47,10 +54,10 @@
       log(`<- ${JSON.stringify(e.data)}`);
       if (e.data?.type !== "flipbook:ready" && e.data?.type !== "flipbook:token_expired") return;
       if (form.elements.deny.checked) return log("(ไม่ส่ง token)");
-      const q = new URLSearchParams({ doc: val("tokenDoc") || val("doc"), name: val("name"), ttl: val("ttl") });
+      const q = new URLSearchParams({ doc: val("tokenDoc") || val("doc"), name: val("name"), ttl: val("ttl"), wm: val("wm") });
       const token = await fetch(`/token?${q}`).then((r) => r.text());
       e.source.postMessage({ type: "flipbook:token", token }, ORIGIN);
-      log(`-> flipbook:token (doc=${q.get("doc")}, ttl=${q.get("ttl")}s)`);
+      log(`-> flipbook:token (doc=${q.get("doc")}, wm=${q.get("wm")}, ttl=${q.get("ttl")}s)`);
     });
 
     form.requestSubmit();

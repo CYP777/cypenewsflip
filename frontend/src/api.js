@@ -1,9 +1,9 @@
-import { embedToken, isFramed, notifyParent } from "@/lib/embed";
+import { embedToken, isFramed, refreshToken } from "@/lib/embed";
 const BASE = import.meta.env.VITE_API_URL ?? "";
 // ใช้เฉพาะตอน dev ก่อนได้ OAuth ขององค์กร (backend ปิดทางนี้บน production)
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN;
 
-async function request(path, { method = "GET", body } = {}) {
+async function request(path, { method = "GET", body } = {}, retried = false) {
   const headers = DEV_TOKEN ? { "x-dev-token": DEV_TOKEN } : {};
   if (embedToken()) headers.Authorization = `Bearer ${embedToken()}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -14,9 +14,11 @@ async function request(path, { method = "GET", body } = {}) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   // ยังไม่ login: ส่งไปหน้า login แล้วกลับมาที่หน้าเดิม (ยกเว้นเพิ่ง login ล้มเหลว กันวนลูป)
-  // ใน iframe: หน้า login ของ OAuth เปิดใน frame ไม่ได้ จึงขอ token ใหม่จากเว็บแม่แทน
-  if (res.status === 401 && isFramed) notifyParent("flipbook:token_expired");
-  else if (res.status === 401 && !new URLSearchParams(location.search).has("login_error")) redirectToLogin();
+  // ใน iframe: หน้า login ของ OAuth เปิดใน frame ไม่ได้ จึงขอ token ใหม่จากเว็บแม่แล้วลองใหม่ครั้งเดียว
+  // (หน้าเดิมที่อ่านอยู่จึงไม่หาย)
+  if (res.status === 401 && isFramed) {
+    if (!retried && (await refreshToken())) return request(path, { method, body }, true);
+  } else if (res.status === 401 && !new URLSearchParams(location.search).has("login_error")) redirectToLogin();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error || `http_${res.status}`);

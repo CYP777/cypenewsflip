@@ -127,6 +127,8 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
       category: issue.category ?? null,
       pageCount: issue.pageCount,
       viewer: req.member.label,
+      // โหมดลายน้ำ: เว็บแม่เลือกผ่าน token ของหน้า embed ไม่อย่างนั้นแบบมองไม่เห็น
+      watermark: req.member.wm ?? "hidden",
       pages,
     });
   }

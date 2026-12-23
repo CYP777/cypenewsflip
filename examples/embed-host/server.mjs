@@ -33,7 +33,7 @@ const page = (await readFile(new URL("./index.html", import.meta.url), "utf8")).
 http
   .createServer((req, res) => {
     const url = new URL(req.url, `http://localhost:${PORT}`);
-    // GET /token?doc=<slug>&name=<ลายน้ำ>&ttl=<วินาที>
+    // GET /token?doc=<slug>&name=<ลายน้ำ>&ttl=<วินาที>&wm=hidden|visible|none
     if (url.pathname === "/token") {
       const doc = url.searchParams.get("doc");
       const ttl = Math.min(Math.max(Number(url.searchParams.get("ttl")) || 900, 1), 24 * 60 * 60);
@@ -42,6 +42,7 @@ http
         doc,
         sub: "demo-reader",
         name: url.searchParams.get("name") || undefined,
+        wm: url.searchParams.get("wm") || undefined,
         exp: Math.floor(Date.now() / 1000) + ttl,
       });
       return res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" }).end(token);

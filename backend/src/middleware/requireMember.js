@@ -2,7 +2,7 @@ import { DEV_USER, isDevRequest } from "../auth/dev.js";
 import { findSession } from "../auth/session.js";
 import { bearerToken, verifyEmbedToken } from "../auth/bearer.js";
 
-// ตั้ง req.member = { id, label, role, doc? } ให้ route ถัดไปใช้ (label ใช้เป็นลายน้ำ)
+// ตั้ง req.member = { id, label, role, doc?, wm? } ให้ route ถัดไปใช้ (label ใช้เป็นลายน้ำ)
 // ผู้อ่านจากหน้า embed ส่ง token ที่เว็บแม่เซ็น (Bearer) อ่านได้เฉพาะเอกสาร doc
 // Admin/ผู้ผลิตเนื้อหา login ผ่าน OAuth องค์กร (cookie session)
 export async function requireMember(req, res, next) {
@@ -12,7 +12,7 @@ export async function requireMember(req, res, next) {
     if (token) {
       const t = verifyEmbedToken(token);
       if (!t) return res.status(401).json({ error: "login_required" });
-      req.member = { id: `embed:${t.sub}`, label: t.name ?? t.sub, role: "reader", doc: t.doc };
+      req.member = { id: `embed:${t.sub}`, label: t.name ?? t.sub, role: "reader", doc: t.doc, wm: t.wm };
       return next();
     }
 

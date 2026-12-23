@@ -6,9 +6,11 @@ import crypto from "node:crypto";
 //   exp  (ต้องมี) วินาที unix ห้ามเกิน MAX_TTL_S จากตอนนี้
 //   sub  (ต้องมี) รหัสผู้อ่านในเว็บแม่ ใช้นับ rate limit
 //   name (ไม่บังคับ) ข้อความลายน้ำบนหน้า แทน sub
+//   wm   (ไม่บังคับ) ลายน้ำ: "hidden" (ค่าเริ่ม มองไม่เห็นตอนอ่าน แต่ดึงกลับจากภาพแคปได้) | "visible" | "none"
 // หน้า embed ขอ token ใหม่จากเว็บแม่ผ่าน postMessage เมื่อหมดอายุ (frontend/src/lib/embed.js)
 const MAX_TTL_S = 24 * 60 * 60;
 const CLOCK_SKEW_S = 60;
+export const WATERMARK_MODES = new Set(["hidden", "visible", "none"]);
 const b64 = (buf) => Buffer.from(buf).toString("base64url");
 
 export function bearerToken(req) {
@@ -30,7 +32,7 @@ const parse = (part) => {
   }
 };
 
-// คืน { sub, name, doc } ถ้า token ถูกต้องและยังไม่หมดอายุ ไม่อย่างนั้น null
+// คืน { sub, name, doc, wm } ถ้า token ถูกต้องและยังไม่หมดอายุ ไม่อย่างนั้น null
 export function verifyEmbedToken(token, now = Math.floor(Date.now() / 1000)) {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
@@ -50,7 +52,8 @@ export function verifyEmbedToken(token, now = Math.floor(Date.now() / 1000)) {
   if (typeof c.sub !== "string" || !c.sub || c.sub.length > 200) return null;
   if (typeof c.doc !== "string" || !c.doc || c.doc.length > 100) return null;
   const name = typeof c.name === "string" && c.name.trim() ? c.name.trim().slice(0, 100) : null;
-  return { sub: c.sub, name, doc: c.doc };
+  if (c.wm !== undefined && !WATERMARK_MODES.has(c.wm)) return null;
+  return { sub: c.sub, name, doc: c.doc, wm: c.wm ?? "hidden" };
 }
 
 // สำหรับทดสอบ/ตัวอย่างฝั่งเว็บแม่
