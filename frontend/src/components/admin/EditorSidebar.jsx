@@ -12,6 +12,14 @@ const itemClass = (active, collapsed) =>
     collapsed && "justify-center px-0",
   );
 
+function ComingSoon() {
+  return (
+    <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+      เร็ว ๆ นี้
+    </span>
+  );
+}
+
 export default function EditorSidebar({ active, onSelect }) {
   const [collapsed, setCollapsed] = useState(false);
   const [openGroup, setOpenGroup] = useState("decorate");
@@ -39,19 +47,25 @@ export default function EditorSidebar({ active, onSelect }) {
       </div>
 
       <nav aria-label="เมนูแก้ไขหนังสือ" className="flex flex-col gap-1">
-        {SECTIONS.map(({ id, label, icon: Icon, children }) => {
+        {SECTIONS.map(({ id, label, icon: Icon, children, status }) => {
           if (!children) {
+            const pending = status === "pending";
             return (
               <button
                 key={id}
                 type="button"
-                title={collapsed ? label : undefined}
+                disabled={pending}
+                title={collapsed ? (pending ? `${label} (เร็ว ๆ นี้)` : label) : undefined}
                 aria-current={active === id ? "page" : undefined}
                 onClick={() => onSelect(id)}
-                className={itemClass(active === id, collapsed)}
+                className={cn(
+                  itemClass(active === id, collapsed),
+                  pending && "cursor-not-allowed text-muted-foreground opacity-60 hover:bg-transparent",
+                )}
               >
                 <Icon className="size-5 shrink-0" />
                 {!collapsed && label}
+                {!collapsed && pending && <ComingSoon />}
               </button>
             );
           }
@@ -76,17 +90,26 @@ export default function EditorSidebar({ active, onSelect }) {
               </button>
               {open && (
                 <div className="flex flex-col gap-1 py-1">
-                  {children.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      aria-current={active === c.id ? "page" : undefined}
-                      onClick={() => onSelect(c.id)}
-                      className={cn(itemClass(active === c.id, false), "pl-12")}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
+                  {children.map((c) => {
+                    const pending = c.status === "pending";
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        disabled={pending}
+                        aria-current={active === c.id ? "page" : undefined}
+                        onClick={() => onSelect(c.id)}
+                        className={cn(
+                          itemClass(active === c.id, false),
+                          "pl-12",
+                          pending && "cursor-not-allowed text-muted-foreground opacity-60 hover:bg-transparent",
+                        )}
+                      >
+                        {c.label}
+                        {pending && <ComingSoon />}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
