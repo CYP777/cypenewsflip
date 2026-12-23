@@ -1,6 +1,6 @@
 import { useState } from "react";
 import DesignSections from "./DesignSections";
-import TabsToggle from "./TabsToggle";
+import TabsToggle from "../TabsToggle";
 import { TABS } from "./sections";
 
 export default function DesignPanel({ design, setDesignField, disabled }) {
@@ -8,7 +8,13 @@ export default function DesignPanel({ design, setDesignField, disabled }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <TabsToggle value={tab} onChange={setTab} />
+      <TabsToggle
+        tabs={TABS}
+        value={tab}
+        onChange={setTab}
+        label="หมวดการออกแบบ"
+        idPrefix="design"
+      />
       <form
         id={`design-panel-${tab}`}
         role="tabpanel"

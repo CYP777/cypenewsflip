@@ -14,6 +14,7 @@
     "@dev.icons/react": "^1.4.0",
     "@fontsource-variable/anuphan": "^5.3.1",
     "@tailwindcss/vite": "^4.3.5",
+    "@thesvg/react": "^4.1.8",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",

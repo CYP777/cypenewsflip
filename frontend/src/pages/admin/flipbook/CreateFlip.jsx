@@ -36,6 +36,7 @@ import { inspectPdf } from "@/lib/pdfInfo";
 import { cn } from "@/lib/utils";
 import DesignPanel from "./design/DesignPanel";
 import { DEFAULT_DESIGN } from "./design/sections";
+import SharePanel from "./share/SharePanel";
 
 // ตรงกับที่ backend รับ (routes/admin.js) และ worker (จำนวนหน้ารวมไม่เกิน 200)
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
@@ -343,6 +344,9 @@ export default function CreateFlip() {
                   setDesignField={setDesignField}
                   disabled={merging}
                 />
+              ) : section === "share" ? (
+                // เอกสารยังไม่มี id จนกว่าจะเผยแพร่ ลิงก์จึงยังว่าง
+                <SharePanel />
               ) : (
                 <p className="text-sm text-muted-foreground">
                   ส่วนนี้ยังไม่พร้อมใช้งาน
