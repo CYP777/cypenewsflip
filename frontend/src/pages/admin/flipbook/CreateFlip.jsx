@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import DesignPanel from "./design/DesignPanel";
 import { DEFAULT_DESIGN } from "./design/sections";
 import SharePanel from "./share/SharePanel";
+import ThemePanel from "./theme/ThemePanel";
 
 // ตรงกับที่ backend รับ (routes/admin.js) และ worker (จำนวนหน้ารวมไม่เกิน 200)
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
@@ -340,6 +341,12 @@ export default function CreateFlip() {
                 />
               ) : section === "design" ? (
                 <DesignPanel
+                  design={design}
+                  setDesignField={setDesignField}
+                  disabled={merging}
+                />
+              ) : section === "theme" ? (
+                <ThemePanel
                   design={design}
                   setDesignField={setDesignField}
                   disabled={merging}

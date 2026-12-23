@@ -4,10 +4,11 @@ import { BookOpen, ChevronLeft, ChevronRight, File, GalleryHorizontal, Maximize,
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { DEFAULT_TOOLBAR_POSITION, isVerticalToolbar } from "@/lib/flipbookTheme";
 import { getPageImageUrl } from "@/api";
 
 // ระดับซูมเทียบกับขนาดพอดีจอ (1 = ไม่ซูม แสดงแบบพลิกหน้า)
-const ZOOM_LEVELS = [1, 1.5, 2, 3];
+const ZOOM_LEVELS = [1, 1.5, 2, 3, 4];
 // โหลดภาพล่วงหน้าเฉพาะหน้าที่อยู่ห่างจากหน้าปัจจุบันไม่เกินนี้ (โหมดหน้าคู่เห็นทีละ 2 หน้า)
 const PRELOAD_RANGE = 3;
 
@@ -250,7 +251,15 @@ function PageJump({ current, total, onJump }) {
 const SINGLE_QUERY = "(orientation: portrait), (max-width: 1023px)";
 const defaultLayout = () => (window.matchMedia(SINGLE_QUERY).matches ? "single" : "double");
 
-export default function Flipbook({ issueId, issueDate, pages, viewer, watermarkMode = "hidden" }) {
+// toolbarPosition: ตำแหน่งแถบเครื่องมือเทียบกับเล่ม (bottom | top | left | right) เลือกจากแผงธีมในหน้าสร้าง
+export default function Flipbook({
+  issueId,
+  issueDate,
+  pages,
+  viewer,
+  watermarkMode = "hidden",
+  toolbarPosition = DEFAULT_TOOLBAR_POSITION,
+}) {
   const [index, setIndex] = useState(0);
   const [zoomLevel, setZoomLevel] = useState(0);
   const [layout, setLayout] = useState(defaultLayout);
@@ -384,127 +393,147 @@ export default function Flipbook({ issueId, issueDate, pages, viewer, watermarkM
   }, [go]);
 
   const first = pages[0];
+  const vertical = isVerticalToolbar(toolbarPosition);
+  const toolbarFirst = toolbarPosition === "top" || toolbarPosition === "left";
+  const separator = (
+    <span
+      className={cn("hidden bg-border sm:block", vertical ? "my-1 h-px w-6" : "mx-1 h-6 w-px")}
+      aria-hidden="true"
+    />
+  );
+  const toolbar = (
+    <div
+      role="toolbar"
+      aria-label="เครื่องมืออ่าน"
+      aria-orientation={vertical ? "vertical" : "horizontal"}
+      className={cn(
+        "relative z-20 flex items-center justify-center gap-1 bg-background sm:gap-2",
+        vertical ? "flex-col overflow-y-auto px-1 sm:px-0" : "flex-wrap pb-1 sm:pb-0"
+      )}
+    >
+      <Button variant="outline" size="icon" aria-label="หน้าก่อนหน้า" disabled={index === 0} onClick={() => go(-1)}>
+        <ChevronLeft />
+      </Button>
+      <PageJump current={index} total={pages.length} onJump={jumpTo} />
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label="หน้าถัดไป"
+        disabled={index >= pages.length - 1}
+        onClick={() => go(1)}
+      >
+        <ChevronRight />
+      </Button>
+
+      {separator}
+
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label="ย่อ"
+        disabled={!zoomed}
+        onClick={() => setZoomLevel((z) => z - 1)}
+      >
+        <ZoomOut />
+      </Button>
+      <span className="text-center text-sm tabular-nums max-sm:sr-only sm:min-w-12" aria-live="polite">
+        {Math.round(ZOOM_LEVELS[zoomLevel] * 100)}%
+      </span>
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label="ขยาย"
+        disabled={zoomLevel === ZOOM_LEVELS.length - 1}
+        onClick={() => setZoomLevel((z) => z + 1)}
+      >
+        <ZoomIn />
+      </Button>
+
+      {separator}
+
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label={layout === "single" ? "แสดงหน้าคู่" : "แสดงหน้าเดี่ยว"}
+        onClick={() => {
+          setZoomLevel(0);
+          setLayout((l) => (l === "single" ? "double" : "single"));
+        }}
+      >
+        {layout === "single" ? <BookOpen /> : <File />}
+      </Button>
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label="ภาพย่อทุกหน้า"
+        aria-pressed={showThumbs}
+        onClick={() => setShowThumbs((v) => !v)}
+      >
+        <GalleryHorizontal />
+      </Button>
+      {document.fullscreenEnabled && (
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={fullscreen ? "ออกจากเต็มจอ" : "เต็มจอ"}
+          aria-pressed={fullscreen}
+          onClick={toggleFullscreen}
+        >
+          {fullscreen ? <Minimize /> : <Maximize />}
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <BookContext value={ctx}>
-      <div ref={rootRef} className="flex h-full flex-col gap-1 bg-background sm:gap-2 sm:p-1">
-        <div
-          ref={stageRef}
-          className={cn(
-            "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center bg-muted",
-            zoomed && "overflow-hidden"
-          )}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          {/* page-flip กำหนดหน้าเดี่ยว/คู่ตอนสร้างเท่านั้น จึงสร้างใหม่ (key) เมื่อเปลี่ยนโหมด แล้วเปิดที่หน้าเดิม
-              หน้าเดี่ยว: ตั้ง minWidth สูงมากให้เข้าโหมด portrait เสมอ (min-width ที่ไลบรารีใส่ถูก override ใน index.css) */}
-          <div ref={bookBoxRef} className="flex-none" style={bookStyle}>
-            {/* รอวัดพื้นที่ได้ก่อน ไม่อย่างนั้น page-flip สร้างเล่มขนาด 0 */}
-            {pageW > 0 && (
-              <HTMLFlipBook
-                key={layout}
-                ref={bookRef}
-                startPage={index + offset}
-                className="h-full w-full"
-                width={first.width}
-                height={first.height}
-                size="stretch"
-                minWidth={layout === "single" ? 100_000 : 100}
-                maxWidth={4000}
-                minHeight={100}
-                maxHeight={4000}
-                usePortrait={layout === "single"}
-                drawShadow
-                // แสงเงาตั้งต้น (1) เข้มจนเป็นแถบพาดทั้งหน้าตอนพลิก
-                maxShadowOpacity={0.4}
-                // ไม่พับมุมเองตอนเอาเมาส์ชี้ใกล้มุมหน้า: ดูเหมือนบั๊ก และค้างอยู่ถ้าเมาส์ออกจากหน้าต่างไป (คลิก/ลาก/ปุ่ม ยังพลิกได้)
-                showPageCorners={false}
-                flippingTime={700}
-                mobileScrollSupport={false}
-                onFlip={(e) => setIndex(toPageIndex(e.data))}
-              >
-                {bookPages}
-              </HTMLFlipBook>
+      <div
+        ref={rootRef}
+        className={cn("flex h-full gap-1 bg-background sm:gap-2 sm:p-1", vertical ? "flex-row" : "flex-col")}
+      >
+        {toolbarFirst && toolbar}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 sm:gap-2">
+          <div
+            ref={stageRef}
+            className={cn(
+              "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center bg-muted",
+              zoomed && "overflow-hidden"
             )}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <div ref={bookBoxRef} className="flex-none" style={bookStyle}>
+              {pageW > 0 && (
+                <HTMLFlipBook
+                  key={layout}
+                  ref={bookRef}
+                  startPage={index + offset}
+                  className="h-full w-full"
+                  width={first.width}
+                  height={first.height}
+                  size="stretch"
+                  minWidth={layout === "single" ? 100_000 : 100}
+                  maxWidth={4000}
+                  minHeight={100}
+                  maxHeight={4000}
+                  usePortrait={layout === "single"}
+                  drawShadow
+                  maxShadowOpacity={0.4}
+                  showPageCorners={false}
+                  verticalFold
+                  flippingTime={700}
+                  mobileScrollSupport={false}
+                  onFlip={(e) => setIndex(toPageIndex(e.data))}
+                >
+                  {bookPages}
+                </HTMLFlipBook>
+              )}
+            </div>
+            {zoomed && pages[index] && <ZoomView page={pages[index]} scale={ZOOM_LEVELS[zoomLevel]} />}
           </div>
-          {zoomed && pages[index] && <ZoomView page={pages[index]} scale={ZOOM_LEVELS[zoomLevel]} />}
+
+          <ThumbnailStrip pages={pages} current={index} hidden={!showThumbs} onSelect={jumpTo} />
         </div>
-
-        <ThumbnailStrip pages={pages} current={index} hidden={!showThumbs} onSelect={jumpTo} />
-
-        <div role="toolbar" aria-label="เครื่องมืออ่าน" className="flex flex-wrap items-center justify-center gap-1 pb-1 sm:gap-2 sm:pb-0">
-          <Button variant="outline" size="icon" aria-label="หน้าก่อนหน้า" disabled={index === 0} onClick={() => go(-1)}>
-            <ChevronLeft />
-          </Button>
-          <PageJump current={index} total={pages.length} onJump={jumpTo} />
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="หน้าถัดไป"
-            disabled={index >= pages.length - 1}
-            onClick={() => go(1)}
-          >
-            <ChevronRight />
-          </Button>
-
-          <span className="mx-1 hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
-
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="ย่อ"
-            disabled={!zoomed}
-            onClick={() => setZoomLevel((z) => z - 1)}
-          >
-            <ZoomOut />
-          </Button>
-          <span className="text-center text-sm tabular-nums max-sm:sr-only sm:min-w-12" aria-live="polite">
-            {Math.round(ZOOM_LEVELS[zoomLevel] * 100)}%
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="ขยาย"
-            disabled={zoomLevel === ZOOM_LEVELS.length - 1}
-            onClick={() => setZoomLevel((z) => z + 1)}
-          >
-            <ZoomIn />
-          </Button>
-
-          <span className="mx-1 hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
-
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={layout === "single" ? "แสดงหน้าคู่" : "แสดงหน้าเดี่ยว"}
-            onClick={() => {
-              setZoomLevel(0);
-              setLayout((l) => (l === "single" ? "double" : "single"));
-            }}
-          >
-            {layout === "single" ? <BookOpen /> : <File />}
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="ภาพย่อทุกหน้า"
-            aria-pressed={showThumbs}
-            onClick={() => setShowThumbs((v) => !v)}
-          >
-            <GalleryHorizontal />
-          </Button>
-          {document.fullscreenEnabled && (
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label={fullscreen ? "ออกจากเต็มจอ" : "เต็มจอ"}
-              aria-pressed={fullscreen}
-              onClick={toggleFullscreen}
-            >
-              {fullscreen ? <Minimize /> : <Maximize />}
-            </Button>
-          )}
-        </div>
+        {!toolbarFirst && toolbar}
       </div>
     </BookContext>
   );
