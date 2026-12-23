@@ -8,10 +8,11 @@
 
 | สถานะ | งาน |
 | --- | --- |
-| ✅ เสร็จแล้ว | Infra (R2 + GCP + Atlas), Cron ดึง PDF จาก Drive, แปลง PDF เป็น WebP, ตั้งเวลาเผยแพร่ 05:00 + แจ้งเตือน Telegram, Flipbook Reader, Toolbar, หน้าฉบับล่าสุด/คลังย้อนหลัง, Admin Dashboard + อัปโหลดหลายไฟล์ |
+| ✅ เสร็จแล้ว | Infra (R2 + GCP + Atlas), Cron ดึง PDF จาก Drive, แปลง PDF เป็น WebP, ตั้งเวลาเผยแพร่ 05:00 + แจ้งเตือน Telegram, Flipbook Reader, Toolbar, หน้าฉบับล่าสุด/คลังย้อนหลัง, Admin Dashboard + อัปโหลดหลายไฟล์, Embed iframe + token จากเว็บแม่ (P2.1) |
 | 🔵 รอองค์กร | Login OAuth/OIDC: โค้ดเสร็จและทดสอบกับ IdP จำลองแล้ว ยังรอ client ID/secret จริง |
-| 🟡 ทำไปบางส่วน | Audit log: worker บันทึกแล้ว แต่ยังไม่มีหน้าดูใน Admin |
-| ⬜ ยังไม่เริ่ม | ระบบสมาชิกและชำระเงิน (Mock), ลายน้ำ, เข้ารหัสภาพ, Load test/Security test, deploy ขึ้น Cloud Run, UAT |
+| 🟡 ทำไปบางส่วน | Audit log: worker บันทึกแล้ว แต่ยังไม่มีหน้าดูใน Admin · ลายน้ำ: แบบจาง/เห็นชัด/ไม่ใส่ มีแล้ว เหลือเครื่องมือ forensic |
+| ⬜ ยังไม่เริ่ม | เข้ารหัสภาพ, Load test/Security test, deploy ขึ้น Cloud Run, UAT |
+| ❌ ยกเลิก | ระบบสมาชิกและชำระเงิน: ย้ายไปอยู่ที่เว็บแม่ (ดู PLAN ข้อ 1) |
 
 ## สถาปัตยกรรม
 
@@ -54,20 +55,21 @@ Google Drive ──(ตี 1)──> Worker (Cloud Run Job) ──> R2 (WebP, pr
 
 - `GET /api/admin/jobs` ดูผลการรัน worker
 - `GET /api/admin/issues?month=` ดูรายการฉบับในเดือนนั้น
-- `PATCH /api/admin/issues/:date` ถอนหรือเผยแพร่ใหม่ (`unpublished` / `ready`) และเลื่อนเวลา `publishAt` ทุกครั้งบันทึกลง audit log
-- `POST /api/admin/issues/:date/reprocess` ประมวลผลใหม่ ถ้าฉบับนั้นมาจากการอัปโหลดจะใช้ไฟล์ชุดเดิมใน R2
+- `PATCH /api/admin/issues/:id` ถอนหรือเผยแพร่ใหม่ (`unpublished` / `ready`) และเลื่อนเวลา `publishAt` ทุกครั้งบันทึกลง audit log
+- `POST /api/admin/issues/:id/reprocess` ประมวลผลใหม่ ถ้าฉบับนั้นมาจากการอัปโหลดจะใช้ไฟล์ชุดเดิมใน R2
 
-## Flow ที่ 4: ผู้อ่าน
+## Flow ที่ 4: ผู้อ่าน (ผ่านเว็บแม่)
 
-1. กดลิงก์จากเว็บเดิม จะมาที่ `/` (ฉบับล่าสุด), `/issues/YYYY-MM-DD` หรือ `/archive?month=YYYY-MM`
-2. ถ้ายังไม่ login จะถูกพาไป OAuth ขององค์กร แล้วกลับมาที่ฉบับเดิมด้วย return URL
-3. การเช็กสิทธิ์สมาชิกยังไม่มี: ตอนนี้ `requireMember` มีเพียง rate limit และข้อมูลสมาชิก ส่วนการเช็กว่ามีแพ็กเกจหรือไม่อยู่ในงาน P1.10
-4. หน้าอ่านขอ signed URL ของภาพทีละหน้า อายุ 5 นาที ผ่าน `GET /api/issues/:date/pages/:pageNo`
+1. ผู้อ่านอ่านผ่าน iframe `/embed/<slug>` บนเว็บแม่เท่านั้น (`slug` = `YYYY-MM-DD` สำหรับหนังสือพิมพ์รายวัน หรือ code เช่น `magazine-0001`)
+2. เว็บแม่เช็กสมาชิกเอง แล้วเซ็น token (JWT HS256) ส่งเข้า iframe ผ่าน postMessage รายละเอียดใน `docs/embed.md`
+3. token อ่านได้ฉบับเดียว อายุไม่เกิน 24 ชม. หมดอายุแล้ว iframe ขอใหม่และอ่านต่อหน้าเดิม
+4. หน้าอ่านขอ signed URL ของภาพทีละหน้า อายุ 5 นาที ผ่าน `GET /api/issues/:id/pages/:pageNo`
+5. หน้าอ่านบนเว็บเรา (`/`, `/issues/...`, `/archive`) ใช้สำหรับ Admin ตรวจงาน ต้อง login ผ่าน OAuth องค์กร
 
 ## งานถัดไปตามแผน
 
-1. **P1.10** ระบบสมาชิก แพ็กเกจ ชำระเงิน Mock + webhook (30 ธ.ค. – 4 ม.ค.)
-2. **P1.11–12** ลายน้ำ และเข้ารหัสภาพ
+1. **P1.11–12** ป้องกันเนื้อหาส่วนที่เหลือ และเข้ารหัสภาพ
+2. **P2.9** บันทึกค่า Default ของ Flipbook จากแผงออกแบบลง backend
 3. **P1.14** หน้าดู Audit log ใน Admin
 4. Deploy ขึ้น Cloud Run แล้วทำ **P1.15** Load test / Security test และ **P1.16** UAT
 
@@ -77,3 +79,4 @@ Google Drive ──(ตี 1)──> Worker (Cloud Run Job) ──> R2 (WebP, pr
 - Network Access ของ Atlas ยังเปิด `0.0.0.0/0` อยู่ ต้องปิดก่อนขึ้นระบบจริง
 - Free tier: R2 10GB จะเต็มในราว 6 เดือน ควรคุยงบ infra กับลูกค้า
 - ยังต้องขอ credential OAuth จากองค์กร และขอ PDF ตัวอย่าง 3–5 ฉบับ
+- เว็บแม่: ต้องได้โดเมน (CSP `frame-ancestors` + `VITE_EMBED_ORIGINS`) และตกลง `EMBED_TOKEN_SECRET` ร่วมกัน

@@ -1,30 +1,37 @@
 import { useEffect } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import Flipbook from "@/components/Flipbook";
 import { ErrorMessage, Loading } from "@/components/Status";
 import { getIssuePages } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
-import { formatIssueDate, ISO_DATE } from "@/lib/date";
-import NotFound from "@/pages/NotFound";
+import { issueLabel } from "@/lib/issue";
 
-function Reader() {
-  const { date } = useParams();
-  const valid = ISO_DATE.test(date);
-  const { data: issue, error } = useFetch(valid ? date : null, () => getIssuePages(date));
+// :id เป็นวันที่ (หนังสือพิมพ์รายวัน) หรือ code ของเอกสารอื่น เช่น magazine-0001
+// ลิงก์เก่าที่ใช้ id ของเอกสาร จะถูกเปลี่ยน URL เป็นแบบหลัก
+// embed: ใช้ใน /embed/:id ไม่มีหัวเรื่อง เต็มความสูงของ iframe
+function Reader({ embed = false }) {
+  const { id } = useParams();
+  const { data: issue, error } = useFetch(id, () => getIssuePages(id));
+  const title = issue ? issueLabel(issue) : null;
+  const navigate = useNavigate();
+  const slug = issue?.slug;
 
   useEffect(() => {
-    if (valid) document.title = `ฉบับ${formatIssueDate(date)}`;
-  }, [date, valid]);
+    if (slug && slug !== id) navigate(`/${embed ? "embed" : "issues"}/${slug}`, { replace: true });
+  }, [slug, id, embed, navigate]);
 
-  if (!valid) return <NotFound />;
-  if (error) return <ErrorMessage error={error} notFound={`ไม่มีฉบับ${formatIssueDate(date)}`} />;
+  useEffect(() => {
+    if (title) document.title = title;
+  }, [title]);
+
+  if (error) return <ErrorMessage error={error} notFound="ไม่พบเอกสารนี้" />;
   if (!issue) return <Loading />;
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1">
-      <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">ฉบับ{formatIssueDate(issue.issueDate)}</h1>
+    <main className={embed ? "flex h-dvh flex-col" : "flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1"}>
+      {embed ? <h1 className="sr-only">{title}</h1> : <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">{title}</h1>}
       <div className="min-h-0 flex-1">
-        <Flipbook key={issue.issueDate} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} />
+        <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} watermarkMode={issue.watermark} />
       </div>
     </main>
   );

@@ -16,9 +16,17 @@ export async function closeDB() {
 }
 
 export async function ensureIndexes(db) {
-  await db.collection("issues").createIndex({ issueDate: 1 }, { unique: true });
+  // หนังสือพิมพ์รายวันจาก Drive วันละฉบับ เอกสารอื่นวันเดียวกันมีได้หลายฉบับ
+  await db
+    .collection("issues")
+    .createIndex({ issueDate: 1 }, { name: "daily_issueDate", unique: true, partialFilterExpression: { daily: true } });
+  await db.collection("issues").createIndex({ issueDate: -1 });
+  // code ของเอกสารที่ไม่ใช่หนังสือพิมพ์รายวัน (/issues/<code>)
+  await db
+    .collection("issues")
+    .createIndex({ code: 1 }, { name: "code", unique: true, partialFilterExpression: { code: { $exists: true } } });
   await db.collection("issues").createIndex({ status: 1, publishAt: -1 });
   await db.collection("jobs").createIndex({ type: 1, startedAt: -1 });
   await db.collection("auditLogs").createIndex({ targetType: 1, targetId: 1, at: -1 });
-  await db.collection("uploads").createIndex({ status: 1, issueDate: 1 });
+  await db.collection("uploads").createIndex({ status: 1, issueId: 1 });
 }

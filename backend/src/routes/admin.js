@@ -1,12 +1,12 @@
 import { Router } from "express";
 import crypto from "node:crypto";
+import mongoose from "mongoose";
 import { AuditLog, Issue, Job, Upload } from "../models/index.js";
 import { copyObject, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
 
 const router = Router();
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_MONTH = /^\d{4}-\d{2}$/;
 const SIGNED_URL_TTL = Number(process.env.SIGNED_URL_TTL || 300);
 const STATUSES = new Set(["ready", "unpublished"]);
@@ -23,12 +23,8 @@ const FILE_TYPES = {
 const EXT = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const ACTIVE_UPLOAD = ["queued", "processing"];
 
-const isRealDate = (iso) => {
-  if (!ISO_DATE.test(iso ?? "")) return false;
-  const [y, m, d] = iso.split("-").map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d));
-  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
-};
+// วันที่วันนี้ตามเวลาไทย (YYYY-MM-DD)
+const todayInBangkok = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 // 05:00 เวลาไทยของวันที่ฉบับ (เหมือน worker)
 const defaultPublishAt = (iso) => {
   const [y, m, d] = iso.split("-").map(Number);
@@ -47,18 +43,22 @@ router.use((req, res, next) => {
   res.status(415).json({ error: "json_required" });
 });
 
-const audit = (req, action, issueDate, before, after) =>
+const audit = (req, action, issueId, before, after) =>
   AuditLog.create({
     actor: { type: "user", id: req.member.id },
     action,
     targetType: "issue",
-    targetId: issueDate,
+    targetId: String(issueId),
     before,
     after,
   });
 
 const toSummary = async (it) => ({
+  id: it._id,
   issueDate: it.issueDate,
+  issueTitle: it.issueTitle ?? null,
+  category: it.category ?? null,
+  daily: Boolean(it.daily),
   status: it.status,
   publishAt: it.publishAt,
   pageCount: it.pageCount ?? 0,
@@ -71,10 +71,14 @@ const toSummary = async (it) => ({
   lastError: it.lastError ?? null,
   updatedAt: it.updatedAt,
   coverThumbUrl: it.cover?.thumb ? await signGet(it.cover.thumb, SIGNED_URL_TTL) : null,
+  coverLargeUrl: it.cover?.large ? await signGet(it.cover.large, SIGNED_URL_TTL) : null,
 });
 
 const SUMMARY_FIELDS = {
   issueDate: 1,
+  issueTitle: 1,
+  category: 1,
+  daily: 1,
   status: 1,
   publishAt: 1,
   pageCount: 1,
@@ -84,13 +88,16 @@ const SUMMARY_FIELDS = {
   lastError: 1,
   updatedAt: 1,
   "cover.thumb": 1,
+  "cover.large": 1,
   "sourceFile.uploadId": 1,
 };
 
 const uploadSummary = (u) => ({
   id: u._id,
+  issueId: u.issueId,
   issueDate: u.issueDate,
   issueTitle: u.issueTitle ?? null,
+  category: u.category ?? null,
   publishAt: u.publishAt,
   status: u.status,
   error: u.error ?? null,
@@ -100,6 +107,7 @@ const uploadSummary = (u) => ({
   pageCount: u.pageCount ?? null,
   createdAt: u.createdAt,
   finishedAt: u.finishedAt ?? null,
+  deletedAt: u.deletedAt ?? null,
 });
 
 // GET /api/admin/jobs?limit=10  ผลการรัน worker ล่าสุด
@@ -125,13 +133,37 @@ router.get("/jobs", async (req, res, next) => {
   }
 });
 
+// POST /api/admin/ingest  สั่ง worker ดึงไฟล์จาก Google Drive ทันที (ไม่ต้องรอ cron ตี 1)
+// มีรอบ ingest ที่ยังรันอยู่ (เริ่มไม่เกิน 1 ชม.) = 409 กันสั่งซ้อน
+// triggered: false = ไม่ได้ตั้ง WORKER_JOB (dev) หรือสั่งไม่สำเร็จ ต้องรัน npm run ingest เอง
+router.post("/ingest", async (req, res, next) => {
+  try {
+    const running = await Job.exists({
+      type: "ingest",
+      status: "running",
+      startedAt: { $gt: new Date(Date.now() - 60 * 60 * 1000) },
+    });
+    if (running) return res.status(409).json({ error: "ingest_in_progress" });
+
+    await AuditLog.create({
+      actor: { type: "user", id: req.member.id },
+      action: "ingest.requested",
+      targetType: "job",
+      targetId: "ingest",
+    });
+    res.json({ triggered: await runWorker(["ingest"]) });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // GET /api/admin/issues?month=2026-12  ทุกฉบับในเดือน รวมที่ยังไม่เผยแพร่และถอนแล้ว
 router.get("/issues", async (req, res, next) => {
   try {
     const { month } = req.query;
     if (!ISO_MONTH.test(month ?? "")) return res.status(400).json({ error: "invalid_month" });
     const list = await Issue.find({ issueDate: { $regex: `^${month}-` } }, SUMMARY_FIELDS)
-      .sort({ issueDate: -1 })
+      .sort({ issueDate: -1, publishAt: -1 })
       .lean();
     res.json(await Promise.all(list.map(toSummary)));
   } catch (e) {
@@ -139,11 +171,39 @@ router.get("/issues", async (req, res, next) => {
   }
 });
 
-// PATCH /api/admin/issues/:date  { status?: "ready" | "unpublished", publishAt?: ISO datetime }
-router.patch("/issues/:date", async (req, res, next) => {
+// GET /api/admin/recent?page=1&limit=10[&source=drive|upload]  ฉบับที่แก้ไขล่าสุดก่อน
+// source=drive = ดึงมาจาก Google Drive, source=upload = อัปโหลดจากหน้า Admin, ไม่ส่ง = ทั้งหมด
+// -> { items, total, page, limit }
+const SOURCE_FILTERS = {
+  drive: { "sourceFile.driveFileId": { $exists: true } },
+  upload: { "sourceFile.uploadId": { $exists: true } },
+};
+router.get("/recent", async (req, res, next) => {
   try {
-    const { date } = req.params;
-    if (!ISO_DATE.test(date)) return res.status(400).json({ error: "invalid_date" });
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const { source } = req.query;
+    if (source !== undefined && !SOURCE_FILTERS[source]) return res.status(400).json({ error: "invalid_source" });
+    const filter = SOURCE_FILTERS[source] ?? {};
+    const [list, total] = await Promise.all([
+      Issue.find(filter, SUMMARY_FIELDS)
+        .sort({ updatedAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Issue.countDocuments(filter),
+    ]);
+    res.json({ items: await Promise.all(list.map(toSummary)), total, page, limit });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// PATCH /api/admin/issues/:id  { status?: "ready" | "unpublished", publishAt?: ISO datetime }
+router.patch("/issues/:id", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "invalid_id" });
 
     const { status, publishAt } = req.body ?? {};
     const set = {};
@@ -159,14 +219,14 @@ router.patch("/issues/:date", async (req, res, next) => {
     }
     if (!Object.keys(set).length) return res.status(400).json({ error: "nothing_to_update" });
 
-    const before = await Issue.findOneAndUpdate({ issueDate: date }, { $set: set }, { projection: SUMMARY_FIELDS }).lean();
+    const before = await Issue.findByIdAndUpdate(id, { $set: set }, { projection: SUMMARY_FIELDS }).lean();
     if (!before) return res.status(404).json({ error: "not_found" });
 
     const pick = (o) => Object.fromEntries(Object.keys(set).map((k) => [k, o[k]]));
     const action = set.status
       ? set.status === "unpublished" ? "issue.unpublished" : "issue.republished"
       : "issue.rescheduled";
-    await audit(req, action, date, pick(before), set);
+    await audit(req, action, id, pick(before), set);
 
     res.json(await toSummary({ ...before, ...set, updatedAt: new Date() }));
   } catch (e) {
@@ -174,18 +234,18 @@ router.patch("/issues/:date", async (req, res, next) => {
   }
 });
 
-// POST /api/admin/issues/:date/reprocess
+// POST /api/admin/issues/:id/reprocess
 // ล้าง md5 ของไฟล์ล่าสุด worker รอบถัดไปจะเห็นว่าไฟล์ "เปลี่ยน" แล้วดึงจาก Drive มาแปลงใหม่เป็นเวอร์ชันใหม่
 // ฉบับที่มาจากการอัปโหลดในหน้า Admin ไม่มีไฟล์ใน Drive: ส่งงานอัปโหลดเดิมให้ worker ทำใหม่ทันทีแทน
-router.post("/issues/:date/reprocess", async (req, res, next) => {
+router.post("/issues/:id/reprocess", async (req, res, next) => {
   try {
-    const { date } = req.params;
-    if (!ISO_DATE.test(date)) return res.status(400).json({ error: "invalid_date" });
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "invalid_id" });
 
-    const current = await Issue.findOne({ issueDate: date }, SUMMARY_FIELDS).lean();
+    const current = await Issue.findById(id, SUMMARY_FIELDS).lean();
     if (!current) return res.status(404).json({ error: "not_found" });
     if (current.sourceFile?.uploadId) {
-      if (await Upload.exists({ issueDate: date, status: { $in: ACTIVE_UPLOAD } }))
+      if (await Upload.exists({ issueId: id, status: { $in: ACTIVE_UPLOAD } }))
         return res.status(409).json({ error: "upload_in_progress" });
       const upload = await Upload.findByIdAndUpdate(
         current.sourceFile.uploadId,
@@ -193,19 +253,19 @@ router.post("/issues/:date/reprocess", async (req, res, next) => {
         { new: true }
       ).lean();
       if (!upload) return res.status(404).json({ error: "upload_not_found" });
-      await audit(req, "issue.reprocess_requested", date, null, { uploadId: String(upload._id) });
+      await audit(req, "issue.reprocess_requested", id, null, { uploadId: String(upload._id) });
       const triggered = await runWorker(["upload", String(upload._id)]);
       return res.json({ ...(await toSummary(current)), upload: uploadSummary(upload), triggered });
     }
 
     const before = await Issue.findOneAndUpdate(
-      { issueDate: date, sourceFile: { $exists: true } },
+      { _id: id, sourceFile: { $exists: true } },
       { $unset: { "sourceFile.md5": "" } },
       { projection: SUMMARY_FIELDS }
     ).lean();
     if (!before) return res.status(404).json({ error: "not_found" });
 
-    await audit(req, "issue.reprocess_requested", date, { md5: before.sourceFile?.md5 ?? null }, { md5: null });
+    await audit(req, "issue.reprocess_requested", id, { md5: before.sourceFile?.md5 ?? null }, { md5: null });
     res.json(await toSummary({ ...before, sourceFile: { ...before.sourceFile, md5: undefined } }));
   } catch (e) {
     next(e);
@@ -214,12 +274,33 @@ router.post("/issues/:date/reprocess", async (req, res, next) => {
 
 // ---------- อัปโหลดจากหน้า Admin ----------
 
-// GET /api/admin/uploads?limit=10
+// GET /api/admin/uploads?page=1&limit=10[&trash=1]  งานอัปโหลดของผู้ใช้คนนี้ ใหม่สุดก่อน
+// trash=1 = เฉพาะที่อยู่ในถังขยะ, ไม่ส่ง = เฉพาะที่ยังไม่ถูกลบ (เอกสารเก่าไม่มี deletedAt นับว่ายังไม่ถูกลบ)
+// -> { items, total, page, limit }
 router.get("/uploads", async (req, res, next) => {
   try {
-    const limit = Math.min(Number(req.query.limit) || 10, 50);
-    const list = await Upload.find({}).sort({ createdAt: -1 }).limit(limit).lean();
-    res.json(list.map(uploadSummary));
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const trash = req.query.trash === "1";
+    const filter = { createdBy: req.member.id, deletedAt: trash ? { $ne: null } : null };
+    const [list, total] = await Promise.all([
+      Upload.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      Upload.countDocuments(filter),
+    ]);
+    // ภาพปกมาจากฉบับที่งานนี้สร้าง (ยังไม่เสร็จ/ล้มเหลว = ยังไม่มีปก -> null)
+    const issues = await Issue.find({ _id: { $in: list.map((u) => u.issueId) } }, { "cover.thumb": 1 }).lean();
+    const thumbs = new Map(issues.map((it) => [String(it._id), it.cover?.thumb]));
+    const items = await Promise.all(
+      list.map(async (u) => {
+        const thumb = thumbs.get(String(u.issueId));
+        return { ...uploadSummary(u), coverThumbUrl: thumb ? await signGet(thumb, SIGNED_URL_TTL) : null };
+      })
+    );
+    res.json({ items, total, page, limit });
   } catch (e) {
     next(e);
   }
@@ -257,12 +338,17 @@ router.post("/upload-files", async (req, res, next) => {
   }
 });
 
-// POST /api/admin/uploads  รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker
-// { issueDate, publishAt?, issueTitle?, files: [{ key, name, size, type }] }
+// POST /api/admin/uploads  รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker สร้างเป็นเอกสารใหม่
+// { issueTitle, category, publishAt?, files: [{ key, name, size, type }] }
+// วันที่ของเอกสาร = วันที่อัปโหลด (เวลาไทย)
 router.post("/uploads", async (req, res, next) => {
   try {
-    const { issueDate, publishAt, issueTitle, files } = req.body ?? {};
-    if (!isRealDate(issueDate)) return res.status(400).json({ error: "invalid_date" });
+    const { publishAt, files } = req.body ?? {};
+    const issueTitle = typeof req.body?.issueTitle === "string" ? req.body.issueTitle.trim() : "";
+    const category = typeof req.body?.category === "string" ? req.body.category.trim() : "";
+    if (!issueTitle || issueTitle.length > 200) return res.status(400).json({ error: "invalid_title" });
+    if (!category || category.length > 100) return res.status(400).json({ error: "invalid_category" });
+    const issueDate = todayInBangkok();
 
     let at = defaultPublishAt(issueDate);
     if (publishAt !== undefined && publishAt !== null && publishAt !== "") {
@@ -270,8 +356,6 @@ router.post("/uploads", async (req, res, next) => {
       if (typeof publishAt !== "string" || Number.isNaN(at.getTime()))
         return res.status(400).json({ error: "invalid_publish_at" });
     }
-    if (issueTitle !== undefined && (typeof issueTitle !== "string" || issueTitle.length > 200))
-      return res.status(400).json({ error: "invalid_title" });
 
     if (!Array.isArray(files) || files.length === 0) return res.status(400).json({ error: "no_files" });
     if (files.length > MAX_FILES) return res.status(400).json({ error: "too_many_files" });
@@ -296,14 +380,13 @@ router.post("/uploads", async (req, res, next) => {
       if ((await objectSize(f.key)) !== f.size) return res.status(400).json({ error: "file_missing", file: f.name });
     }
 
-    if (await Upload.exists({ issueDate, status: { $in: ACTIVE_UPLOAD } }))
-      return res.status(409).json({ error: "upload_in_progress" });
-
     // ย้ายสำเนาออกจาก staging ไปเป็นต้นฉบับถาวรของงานนี้ (staging ลบทิ้งด้วย lifecycle rule ได้
     // โดยไม่กระทบ "ประมวลผลใหม่") key เรียงตามลำดับหน้า
     const upload = new Upload({
+      issueId: new mongoose.Types.ObjectId(),
       issueDate,
-      issueTitle: issueTitle?.trim() || undefined,
+      issueTitle,
+      category,
       publishAt: at,
       files: [],
       status: "queued",
@@ -317,7 +400,7 @@ router.post("/uploads", async (req, res, next) => {
     }
     await upload.save();
 
-    await audit(req, "issue.upload_submitted", issueDate, null, {
+    await audit(req, "issue.upload_submitted", upload.issueId, null, {
       uploadId: String(upload._id),
       files: files.map((f) => f.name),
       publishAt: at,

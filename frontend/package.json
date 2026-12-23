@@ -7,15 +7,20 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
+    "@dev.icons/react": "^1.4.0",
     "@fontsource-variable/anuphan": "^5.3.1",
     "@tailwindcss/vite": "^4.3.5",
+    "@thesvg/react": "^4.1.8",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cn": "^0.5.2",
     "lucide-react": "^1.94.0",
+    "motion": "^15.0.3",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -31,6 +36,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "oxlint": "^1.97.0",
+    "patch-package": "^8.0.1",
     "vite": "^8.4.3"
   }
 }

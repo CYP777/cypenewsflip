@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
 import { requireMember } from '../middleware/requireMember.js';
@@ -18,33 +19,70 @@ const pageLimiter = rateLimitPerMember({
 
 // ฉบับที่เผยแพร่แล้ว
 const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
-const findIssue = (date) =>
-  Issue.findOne({ issueDate: date, ...visible() }, { issueDate: 1, pageCount: 1, pages: 1 }).lean();
+const ISSUE_CODE = /^[a-z]+-\d+$/;
+// :id ใน /issues/:id
+//   YYYY-MM-DD = หนังสือพิมพ์รายวันของวันนั้น, <หมวด>-<เลขรัน> = เอกสารอื่น (code)
+//   id ของเอกสารยังรับไว้ให้ลิงก์เก่าใช้ได้ (หน้าเว็บเปลี่ยน URL เป็น slug ให้)
+const issueKey = (id) =>
+  ISO_DATE.test(id)
+    ? { issueDate: id, daily: true }
+    : ISSUE_CODE.test(id)
+      ? { code: id }
+      : mongoose.isObjectIdOrHexString(id)
+        ? { _id: id }
+        : null;
+// ส่วนท้ายของ URL หลักของเอกสาร (เอกสารเก่าที่ยังไม่มี code ใช้ id)
+const issueSlug = (it) => (it.daily ? it.issueDate : (it.code ?? String(it._id)));
+const SLUG_FIELDS = { issueDate: 1, daily: 1, code: 1 };
+// token ของหน้า embed อ่านได้เฉพาะเอกสารที่เว็บแม่ระบุ (doc = slug หรือ id)
+const allowedFor = (member, issue) =>
+  !member.doc || member.doc === issueSlug(issue) || member.doc === String(issue._id);
+// รายการ/ค้นหาเอกสารเป็นของหน้าอ่านบนเว็บเรา ไม่เปิดให้ token ของหน้า embed
+const noEmbed = (req, res, next) => (req.member.doc ? res.status(403).json({ error: "forbidden" }) : next());
+const findIssue = (key) =>
+  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1 }).lean();
 
-// GET /api/issues?month=2026-11&limit=31
-router.get("/", requireMember, async (req, res, next) => {
+const LIST_FIELDS = { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, cover: 1 };
+const NEWEST = { issueDate: -1, publishAt: -1 };
+const toListItem = async (it) => ({
+  id: it._id,
+  slug: issueSlug(it),
+  issueDate: it.issueDate,
+  issueTitle: it.issueTitle ?? null,
+  category: it.category ?? null,
+  pageCount: it.pageCount,
+  coverThumbUrl: await signGet(it.cover.thumb, SIGNED_URL_TTL),
+  coverLargeUrl: await signGet(it.cover.large, SIGNED_URL_TTL),
+});
+
+// GET /api/issues?month=2026-11&category=...&limit=100
+router.get("/", requireMember, noEmbed, async (req, res, next) => {
   try {
     const filter = visible();
-    if (req.query.month) {
-      if (!ISO_MONTH.test(req.query.month)) return res.status(400).json({ error: "invalid month" });
-      filter.issueDate = { $regex: `^${req.query.month}-` };
+    const { month, category } = req.query;
+    if (month) {
+      if (!ISO_MONTH.test(month)) return res.status(400).json({ error: "invalid month" });
+      filter.issueDate = { $regex: `^${month}-` };
     }
-    const limit = Math.min(Number(req.query.limit) || 31, 100);
+    if (category) {
+      if (typeof category !== "string") return res.status(400).json({ error: "invalid_category" });
+      filter.category = category;
+    }
+    const limit = Math.min(Number(req.query.limit) || 100, 200);
 
-    const list = await Issue.find(filter, { issueDate: 1, pageCount: 1, cover: 1 })
-      .sort({ issueDate: -1 })
-      .limit(limit)
-      .lean();
+    const list = await Issue.find(filter, LIST_FIELDS).sort(NEWEST).limit(limit).lean();
+    res.json(await Promise.all(list.map(toListItem)));
+  }
+  catch (e) {
+    next(e);
+  }
+});
 
-    res.json(
-      await Promise.all(
-        list.map(async (li) => ({
-          issueDate: li.issueDate,
-          pageCount: li.pageCount,
-          coverThumbUrl: await signGet(li.cover.thumb, SIGNED_URL_TTL),
-        }))
-      )
-    );
+// GET /api/issues/categories  หมวดหมู่ที่มีเอกสารเผยแพร่อยู่
+router.get("/categories", requireMember, noEmbed, async (_req, res, next) => {
+  try {
+    const list = await Issue.distinct("category", visible());
+    res.json(list.filter(Boolean).sort((a, b) => a.localeCompare(b, "th")));
   }
   catch (e) {
     next(e);
@@ -52,33 +90,26 @@ router.get("/", requireMember, async (req, res, next) => {
 });
 
 // GET /api/issues/latest
-router.get("/latest", requireMember, async (_req, res, next) => {
+router.get("/latest", requireMember, noEmbed, async (_req, res, next) => {
   try {
-    const latest = await Issue.findOne(visible(), { issueDate: 1, pageCount: 1, cover: 1 })
-      .sort({ issueDate: -1 })
-      .lean();
+    const latest = await Issue.findOne(visible(), LIST_FIELDS).sort(NEWEST).lean();
     if (!latest) return res.status(404).json({ error: "no_issue" });
-
-    res.json({
-      issueDate: latest.issueDate,
-      pageCount: latest.pageCount,
-      coverThumbUrl: await signGet(latest.cover.thumb, SIGNED_URL_TTL),
-    });
+    res.json(await toListItem(latest));
   }
   catch (e) {
     next(e);
   }
 });
 
-// GET /api/issues/:date/pages
+// GET /api/issues/:id/pages
 // คืนเฉพาะข้อมูลหน้าและ thumb ส่วนภาพ read/zoom ต้องขอทีละหน้า (ดู route ถัดไป)
-router.get("/:date/pages", requireMember, async (req, res, next) => {
+router.get("/:id/pages", requireMember, async (req, res, next) => {
   try {
-    const { date } = req.params;
-    if (!ISO_DATE.test(date)) return res.status(400).json({ error: "invalid_date" });
+    const key = issueKey(req.params.id);
+    if (!key) return res.status(404).json({ error: "not_found" });
 
-    const issue = await findIssue(date);
-    if (!issue) return res.status(404).json({ error: "not_found" });
+    const issue = await findIssue(key);
+    if (!issue || !allowedFor(req.member, issue)) return res.status(404).json({ error: "not_found" });
 
     const pages = await Promise.all(
       issue.pages.map(async (page) => ({
@@ -89,26 +120,37 @@ router.get("/:date/pages", requireMember, async (req, res, next) => {
       }))
     );
     res.set("Cache-Control", "no-store");
-    res.json({ issueDate: issue.issueDate, pageCount: issue.pageCount, viewer: req.member.label, pages });
+    res.json({
+      id: issue._id,
+      slug: issueSlug(issue),
+      issueDate: issue.issueDate,
+      issueTitle: issue.issueTitle ?? null,
+      category: issue.category ?? null,
+      pageCount: issue.pageCount,
+      viewer: req.member.label,
+      // โหมดลายน้ำ: เว็บแม่เลือกผ่าน token ของหน้า embed ไม่อย่างนั้นแบบมองไม่เห็น
+      watermark: req.member.wm ?? "hidden",
+      pages,
+    });
   }
   catch (e) {
     next(e);
   }
 });
 
-// GET /api/issues/:date/pages/:pageNo?size=read|zoom
+// GET /api/issues/:id/pages/:pageNo?size=read|zoom
 // เซ็น URL ให้ทีละหน้า อายุสั้น และจำกัดจำนวนครั้งต่อสมาชิก
-router.get("/:date/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
+router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
   try {
-    const { date } = req.params;
+    const key = issueKey(req.params.id);
     const pageNo = Number(req.params.pageNo);
     const size = req.query.size ?? "read";
-    if (!ISO_DATE.test(date)) return res.status(400).json({ error: "invalid_date" });
+    if (!key) return res.status(404).json({ error: "not_found" });
     if (!Number.isInteger(pageNo) || pageNo < 1) return res.status(400).json({ error: "invalid_page" });
     if (!PAGE_SIZES.has(size)) return res.status(400).json({ error: "invalid_size" });
 
-    const issue = await findIssue(date);
-    const page = issue?.pages.find((p) => p.pageNo === pageNo);
+    const issue = await findIssue(key);
+    const page = issue && allowedFor(req.member, issue) ? issue.pages.find((p) => p.pageNo === pageNo) : null;
     if (!page) return res.status(404).json({ error: "not_found" });
 
     res.set("Cache-Control", "no-store");

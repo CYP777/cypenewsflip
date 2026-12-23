@@ -49,6 +49,15 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+    --color-invert-foreground: var(--invert-foreground);
+    --color-invert: var(--invert);
+    --color-warning-foreground: var(--warning-foreground);
+    --color-warning: var(--warning);
+    --color-info-foreground: var(--info-foreground);
+    --color-info: var(--info);
+    --color-success-foreground: var(--success-foreground);
+    --color-success: var(--success);
+    --color-destructive-foreground: var(--destructive-foreground);
 }
 
 :root {
@@ -78,7 +87,8 @@
     --radius: 0.625rem;
     /* สีเขียวของ CypFlip (หน้า Admin) */
     --brand: oklch(0.42 0.08 158);
-    --brand-soft: oklch(0.96 0.02 158);
+    --brand-soft: oklch(0.537 0.116 154.29 / 2%);
+    --brand-border: oklch(0.537 0.116 154.29 / 20%);
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
@@ -87,6 +97,15 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
+    --destructive-foreground: var(--color-red-800);
+    --success: var(--color-emerald-500);
+    --success-foreground: var(--color-emerald-900);
+    --info: var(--color-violet-500);
+    --info-foreground: var(--color-violet-900);
+    --warning: var(--color-yellow-500);
+    --warning-foreground: var(--color-yellow-900);
+    --invert: var(--color-zinc-900);
+    --invert-foreground: var(--color-zinc-50);
 }
 
 .dark {
@@ -114,7 +133,8 @@
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
     --brand: oklch(0.72 0.1 158);
-    --brand-soft: oklch(0.28 0.03 158);
+    --brand-soft: oklch(0.537 0.116 154.29 / 2%);
+    --brand-border: oklch(0.537 0.116 154.29 / 20%);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -123,6 +143,15 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
+    --destructive-foreground: var(--color-red-600);
+    --success: var(--color-emerald-500);
+    --success-foreground: var(--color-emerald-600);
+    --info: var(--color-violet-500);
+    --info-foreground: var(--color-violet-600);
+    --warning: var(--color-yellow-500);
+    --warning-foreground: var(--color-yellow-600);
+    --invert: var(--color-zinc-700);
+    --invert-foreground: var(--color-zinc-50);
 }
 
 @layer base {
@@ -146,4 +175,38 @@
 /* page-flip ใส่ min-width = minWidth ของหน้าเป็น inline style; โหมดหน้าเดี่ยวใช้ minWidth สูงมาก จึงต้องปิดไว้ */
 .flipbook .stf__parent {
     min-width: 0 !important;
+}
+
+/* ปุ่มแบบกระจก: พื้นโปร่งแสง + เบลอสิ่งที่อยู่ข้างหลัง
+   ขอบไล่สีวาดด้วย ::before แล้ว mask เจาะกลางออก พื้นจึงโปร่งได้โดยเส้นไล่สีไม่ทะลุขึ้นมา */
+.gradient-border {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--color-brand) 8%, transparent);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 40%),
+    0 2px 8px -3px color-mix(in oklch, var(--color-brand) 20%, transparent);
+}
+.gradient-border::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(to top right, var(--brand-border), var(--color-brand), var(--brand-border));
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* ตัวอักษรไล่สี: ใช้กับข้อความเท่านั้น (ไอคอน SVG ใช้ background-clip ไม่ได้ ต้องใช้ stroke="url(#...)") */
+.gradient-text {
+  background: linear-gradient(to top right, var(--brand-border), var(--color-brand), var(--brand-border));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }

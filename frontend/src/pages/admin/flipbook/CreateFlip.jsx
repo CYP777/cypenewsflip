@@ -5,11 +5,9 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Cloud,
-  FileText,
   Laptop,
   Loader2,
   Menu,
@@ -22,24 +20,54 @@ import EditorSidebar from "@/components/admin/EditorSidebar";
 import { SECTIONS } from "@/components/admin/sections";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { listAdminIssues, mergeUpload, putFile, requestUploadUrl } from "@/api";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Alert, AlertDescription } from "@/components/reui/alert";
+import { FileType, getFileType } from "@/components/reui/file-type";
+import { mergeUpload, putFile, requestUploadUrl } from "@/api";
+import { currentMonth } from "@/lib/date";
 import { inspectPdf } from "@/lib/pdfInfo";
 import { cn } from "@/lib/utils";
+import DesignPanel from "./design/DesignPanel";
+import { DEFAULT_DESIGN } from "./design/sections";
+import SharePanel from "./share/SharePanel";
+import ThemePanel from "./theme/ThemePanel";
 
 // ตรงกับที่ backend รับ (routes/admin.js) และ worker (จำนวนหน้ารวมไม่เกิน 200)
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
 const MAX_FILES = 50;
 const MAX_PAGES = 200;
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp";
-const TYPE_BY_EXT = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
-const typeOf = (name) => TYPE_BY_EXT[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()];
+const TYPE_BY_EXT = {
+  pdf: "application/pdf",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+};
+const typeOf = (name) =>
+  TYPE_BY_EXT[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase()];
 
 // เรียงชื่อแบบตัวเลข: p2 มาก่อน p10
-const collator = new Intl.Collator("th", { numeric: true, sensitivity: "base" });
+const collator = new Intl.Collator("th", {
+  numeric: true,
+  sensitivity: "base",
+});
 const byName = (a, b) => collator.compare(a.file.name, b.file.name);
 
 // TODO: ดึงหมวดหมู่จาก backend เมื่อมี API
 const CATEGORIES = ["หนังสือพิมพ์รายวัน", "นิตยสาร", "ฉบับพิเศษ"];
+// value null = ยังไม่เลือก (แสดงเป็นข้อความ placeholder)
+const CATEGORY_ITEMS = [
+  { label: "เลือกหมวดหมู่", value: null },
+  ...CATEGORIES.map((c) => ({ label: c, value: c })),
+];
 
 const DEVICES = [
   { id: "mobile", label: "มือถือ", icon: Smartphone, width: "max-w-sm" },
@@ -47,18 +75,17 @@ const DEVICES = [
   { id: "desktop", label: "คอมพิวเตอร์", icon: Laptop, width: "max-w-none" },
 ];
 
-const fieldClass = "border-brand/25 focus-visible:border-brand focus-visible:ring-brand/20";
+const fieldClass =
+  "border-brand/25 focus-visible:border-brand focus-visible:ring-brand/20";
 
 const formatSize = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)}MB`;
-// 05:00 ของวันที่ฉบับ ในรูปแบบของ <input type="datetime-local">
-const defaultPublishAt = (date) => (date ? `${date}T05:00` : "");
 
 const ERRORS = {
-  upload_in_progress: "ฉบับวันนี้กำลังประมวลผลอยู่ รอให้เสร็จก่อนแล้วค่อยรวมใหม่",
   too_large: "ไฟล์รวมกันใหญ่เกิน 100MB",
   too_many_files: `รวมได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`,
   invalid_file: "มีไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF และรูปภาพ JPG, PNG, WebP)",
-  invalid_date: "วันที่ฉบับไม่ถูกต้อง",
+  invalid_title: "ชื่อหนังสือต้องไม่ว่างและยาวไม่เกิน 200 ตัวอักษร",
+  invalid_category: "เลือกหมวดหมู่",
   invalid_publish_at: "เวลาเผยแพร่ไม่ถูกต้อง",
   file_missing: "มีไฟล์ที่ยังขึ้นที่เก็บไม่ครบ ลองลบแล้วอัปโหลดไฟล์นั้นใหม่",
   put_failed: "อัปโหลดไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่",
@@ -82,8 +109,9 @@ function useUploadQueue() {
     setItems(ref.current);
   }, []);
   const patch = useCallback(
-    (id, p) => update((list) => list.map((it) => (it.id === id ? { ...it, ...p } : it))),
-    [update]
+    (id, p) =>
+      update((list) => list.map((it) => (it.id === id ? { ...it, ...p } : it))),
+    [update],
   );
 
   const uploadOne = useCallback(
@@ -92,19 +120,27 @@ function useUploadQueue() {
       controllers.current.set(it.id, ctrl);
       patch(it.id, { status: "uploading", progress: 0, error: null });
       try {
-        const { key, putUrl } = await requestUploadUrl({ name: it.file.name, size: it.file.size, type: it.type });
+        const { key, putUrl } = await requestUploadUrl({
+          name: it.file.name,
+          size: it.file.size,
+          type: it.type,
+        });
         await putFile(putUrl, it.file, it.type, {
           signal: ctrl.signal,
           onProgress: (progress) => patch(it.id, { progress }),
         });
         patch(it.id, { status: "done", progress: 1, key });
       } catch (e) {
-        if (e.name !== "AbortError") patch(it.id, { status: "failed", error: errorText(e, "อัปโหลดไม่สำเร็จ") });
+        if (e.name !== "AbortError")
+          patch(it.id, {
+            status: "failed",
+            error: errorText(e, "อัปโหลดไม่สำเร็จ"),
+          });
       } finally {
         controllers.current.delete(it.id);
       }
     },
-    [patch]
+    [patch],
   );
 
   // อัปทีละไฟล์ตามลำดับจนไม่มีไฟล์รอคิว (ไม่ยิงพร้อมกันหลายสิบไฟล์บนเน็ตมือถือ)
@@ -112,7 +148,8 @@ function useUploadQueue() {
     if (running.current) return;
     running.current = true;
     try {
-      for (let it; (it = ref.current.find((x) => x.status === "queued")); ) await uploadOne(it);
+      for (let it; (it = ref.current.find((x) => x.status === "queued"));)
+        await uploadOne(it);
     } finally {
       running.current = false;
     }
@@ -143,7 +180,8 @@ function useUploadQueue() {
       for (const it of added.filter((x) => x.type === "application/pdf")) {
         inspectPdf(it.file)
           .then(({ pages, thumb }) => {
-            if (!ref.current.some((x) => x.id === it.id)) return thumb && URL.revokeObjectURL(thumb);
+            if (!ref.current.some((x) => x.id === it.id))
+              return thumb && URL.revokeObjectURL(thumb);
             patch(it.id, { pages, preview: thumb });
           })
           .catch((e) => {
@@ -152,7 +190,7 @@ function useUploadQueue() {
           });
       }
     },
-    [update, patch, pump]
+    [update, patch, pump],
   );
 
   const remove = useCallback(
@@ -162,7 +200,7 @@ function useUploadQueue() {
       if (it?.preview) URL.revokeObjectURL(it.preview);
       update((list) => list.filter((x) => x.id !== id));
     },
-    [update]
+    [update],
   );
 
   const retry = useCallback(
@@ -170,7 +208,7 @@ function useUploadQueue() {
       patch(id, { status: "queued", progress: 0, error: null });
       pump();
     },
-    [patch, pump]
+    [patch, pump],
   );
 
   const move = useCallback(
@@ -181,18 +219,23 @@ function useUploadQueue() {
         next.splice(to, 0, next.splice(from, 1)[0]);
         return next;
       }),
-    [update]
+    [update],
   );
 
-  const sortByName = useCallback(() => update((list) => [...list].sort(byName)), [update]);
+  const sortByName = useCallback(
+    () => update((list) => [...list].sort(byName)),
+    [update],
+  );
 
   // ออกจากหน้า: ยกเลิกที่ค้างและคืน object URL
   useEffect(
     () => () => {
       controllers.current.forEach((c) => c.abort());
-      ref.current.forEach((it) => it.preview && URL.revokeObjectURL(it.preview));
+      ref.current.forEach(
+        (it) => it.preview && URL.revokeObjectURL(it.preview),
+      );
     },
-    []
+    [],
   );
 
   return { items, add, remove, retry, move, sortByName };
@@ -204,32 +247,29 @@ export default function CreateFlip() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [device, setDevice] = useState("mobile");
   const [form, setForm] = useState({
-    issueDate: "",
-    publishAt: "",
     title: "",
     description: "",
     keywords: "",
     category: "",
   });
+  const [design, setDesign] = useState(DEFAULT_DESIGN);
   const queue = useUploadQueue();
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState("");
 
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const setIssueDate = (e) => {
-    const date = e.target.value;
-    // เวลาเผยแพร่ตามวันที่ฉบับ ถ้ายังไม่ได้แก้เอง
-    setForm((f) => ({
-      ...f,
-      issueDate: date,
-      publishAt: !f.publishAt || f.publishAt === defaultPublishAt(f.issueDate) ? defaultPublishAt(date) : f.publishAt,
-    }));
-  };
+  const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  const set = (key) => (e) => setField(key, e.target.value);
+  const setDesignField = (key, value) =>
+    setDesign((d) => ({ ...d, [key]: value }));
   const sectionLabel =
-    SECTIONS.flatMap((s) => [s, ...(s.children ?? [])]).find((s) => s.id === section)?.label ?? "";
+    SECTIONS.flatMap((s) => [s, ...(s.children ?? [])]).find(
+      (s) => s.id === section,
+    )?.label ?? "";
 
   const { items } = queue;
-  const uploading = items.some((it) => it.status === "queued" || it.status === "uploading");
+  const uploading = items.some(
+    (it) => it.status === "queued" || it.status === "uploading",
+  );
   const totalPages = items.reduce((n, it) => n + (it.pages ?? 0), 0);
 
   // เตือนก่อนปิดหน้าระหว่างอัปโหลด
@@ -251,29 +291,29 @@ export default function CreateFlip() {
           ? "กำลังอ่านจำนวนหน้าของไฟล์ PDF…"
           : totalPages > MAX_PAGES
             ? `จำนวนหน้ารวม ${totalPages} หน้า เกิน ${MAX_PAGES} หน้า`
-            : !form.issueDate
-              ? "เลือกวันที่ฉบับในแผงข้อมูลหนังสือ"
-              : null;
+            : !form.title.trim()
+              ? "ใส่ชื่อหนังสือในแผงข้อมูลหนังสือ"
+              : !form.category
+                ? "เลือกหมวดหมู่ในแผงข้อมูลหนังสือ"
+                : null;
 
   const merge = async () => {
     if (blocker || merging) return;
     setMergeError("");
     setMerging(true);
     try {
-      const month = form.issueDate.slice(0, 7);
-      const exists = (await listAdminIssues(month)).some((it) => it.issueDate === form.issueDate);
-      if (
-        exists &&
-        !confirm(`มีฉบับวันที่ ${form.issueDate} อยู่แล้ว ต้องการแทนที่ด้วยไฟล์ชุดนี้หรือไม่? ฉบับเดิมจะเก็บไว้เป็นประวัติ`)
-      )
-        return;
+      // สร้างเป็นเอกสารใหม่เสมอ วันที่ของเอกสาร = วันที่อัปโหลด (backend กำหนด)
       await mergeUpload({
-        issueDate: form.issueDate,
-        publishAt: form.publishAt ? new Date(form.publishAt).toISOString() : undefined,
-        issueTitle: form.title.trim() || undefined,
-        files: items.map((it) => ({ key: it.key, name: it.file.name, size: it.file.size, type: it.type })),
+        issueTitle: form.title.trim(),
+        category: form.category,
+        files: items.map((it) => ({
+          key: it.key,
+          name: it.file.name,
+          size: it.file.size,
+          type: it.type,
+        })),
       });
-      navigate(`/admin?month=${month}`);
+      navigate(`/admin?month=${currentMonth()}`);
     } catch (e) {
       setMergeError(errorText(e, "รวมไฟล์ไม่สำเร็จ กรุณาลองใหม่"));
     } finally {
@@ -293,9 +333,31 @@ export default function CreateFlip() {
             <section className="w-80 shrink-0 overflow-y-auto rounded-2xl border border-brand/40 p-6">
               <h1 className="mb-5 text-xl font-medium">{sectionLabel}</h1>
               {section === "info" ? (
-                <BookInfoForm form={form} set={set} setIssueDate={setIssueDate} disabled={merging} />
+                <BookInfoForm
+                  form={form}
+                  set={set}
+                  setField={setField}
+                  disabled={merging}
+                />
+              ) : section === "design" ? (
+                <DesignPanel
+                  design={design}
+                  setDesignField={setDesignField}
+                  disabled={merging}
+                />
+              ) : section === "theme" ? (
+                <ThemePanel
+                  design={design}
+                  setDesignField={setDesignField}
+                  disabled={merging}
+                />
+              ) : section === "share" ? (
+                // เอกสารยังไม่มี id จนกว่าจะเผยแพร่ ลิงก์จึงยังว่าง
+                <SharePanel />
               ) : (
-                <p className="text-sm text-muted-foreground">ส่วนนี้ยังไม่พร้อมใช้งาน</p>
+                <p className="text-sm text-muted-foreground">
+                  ส่วนนี้ยังไม่พร้อมใช้งาน
+                </p>
               )}
             </section>
           )}
@@ -307,14 +369,23 @@ export default function CreateFlip() {
               aria-label={panelOpen ? "ซ่อนแผงข้อมูล" : "แสดงแผงข้อมูล"}
               className="absolute top-1/2 -left-5 z-10 flex h-10 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-brand/40 bg-brand-soft text-brand hover:bg-brand/10"
             >
-              {panelOpen ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+              {panelOpen ? (
+                <ChevronLeft className="size-4" />
+              ) : (
+                <ChevronRight className="size-4" />
+              )}
             </button>
             <UploadArea
               queue={queue}
               totalPages={totalPages}
               disabled={merging}
               deviceWidth={DEVICES.find((d) => d.id === device).width}
-              merge={{ onClick: merge, busy: merging, blocker, error: mergeError }}
+              merge={{
+                onClick: merge,
+                busy: merging,
+                blocker,
+                error: mergeError,
+              }}
               onBack={() => navigate("/admin")}
             />
           </div>
@@ -326,7 +397,11 @@ export default function CreateFlip() {
 
 function DeviceToggle({ value, onChange }) {
   return (
-    <div role="radiogroup" aria-label="ขนาดหน้าจอตัวอย่าง" className="mx-auto flex gap-1 rounded-xl border bg-background p-1 shadow-sm">
+    <div
+      role="radiogroup"
+      aria-label="ขนาดหน้าจอตัวอย่าง"
+      className="mx-auto flex gap-1 rounded-xl border border-brand-soft bg-background p-1 shadow-sm"
+    >
       {DEVICES.map(({ id, label, icon: Icon }) => (
         <button
           key={id}
@@ -337,7 +412,7 @@ function DeviceToggle({ value, onChange }) {
           title={label}
           onClick={() => onChange(id)}
           className={cn(
-            "rounded-lg p-2 transition-colors hover:bg-muted",
+            "rounded-sm p-2 transition-colors hover:bg-muted",
             value === id && "bg-brand-soft text-brand hover:bg-brand-soft",
           )}
         >
@@ -348,24 +423,19 @@ function DeviceToggle({ value, onChange }) {
   );
 }
 
-function BookInfoForm({ form, set, setIssueDate, disabled }) {
+function BookInfoForm({ form, set, setField, disabled }) {
   return (
     <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
       <fieldset disabled={disabled} className="contents">
-        <Field label="วันที่ฉบับ" htmlFor="issueDate" required>
-          <Input id="issueDate" type="date" required value={form.issueDate} onChange={setIssueDate} className={fieldClass} />
-        </Field>
-        <Field label="เวลาเผยแพร่" htmlFor="publishAt" hint="ค่าเริ่มต้น 05:00 ของวันที่ฉบับ">
+        <Field label="ชื่อหนังสือ" htmlFor="title" required>
           <Input
-            id="publishAt"
-            type="datetime-local"
-            value={form.publishAt}
-            onChange={set("publishAt")}
+            id="title"
+            maxLength={200}
+            value={form.title}
+            onChange={set("title")}
+            placeholder="เช่น หนังสือพิมพ์ฉบับวันที่ 1 ม.ค. 2570"
             className={fieldClass}
           />
-        </Field>
-        <Field label="ชื่อหนังสือ" htmlFor="title">
-          <Input id="title" value={form.title} onChange={set("title")} placeholder="เช่น หนังสือพิมพ์ประจำวัน" className={fieldClass} />
         </Field>
         <Field label="คำอธิบาย" htmlFor="description">
           <textarea
@@ -375,37 +445,40 @@ function BookInfoForm({ form, set, setIssueDate, disabled }) {
             onChange={set("description")}
             placeholder="ใส่คำอธิบาย"
             className={cn(
-              "w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3",
+              "w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2",
               fieldClass,
             )}
           />
         </Field>
         <Field label="คำหลัก" htmlFor="keywords">
-          <Input id="keywords" value={form.keywords} onChange={set("keywords")} placeholder="คั่นด้วย ," className={fieldClass} />
+          <Input
+            id="keywords"
+            value={form.keywords}
+            onChange={set("keywords")}
+            placeholder="คั่นด้วย ,"
+            className={fieldClass}
+          />
         </Field>
-        <Field label="หมวดหมู่" htmlFor="category">
-          <div className="relative">
-            <select
-              id="category"
-              value={form.category}
-              onChange={set("category")}
-              className={cn(
-                "h-8 w-full appearance-none rounded-lg border bg-transparent px-2.5 pr-8 text-sm outline-none focus-visible:ring-3",
-                !form.category && "text-muted-foreground",
-                fieldClass,
-              )}
-            >
-              <option value="" disabled>
-                เลือกหมวดหมู่
-              </option>
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c} className="text-foreground">
-                  {c}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          </div>
+        <Field label="หมวดหมู่" htmlFor="category" required>
+          <Select
+            items={CATEGORY_ITEMS}
+            value={form.category || null}
+            onValueChange={(v) => setField("category", v ?? "")}
+            disabled={disabled}
+          >
+            <SelectTrigger id="category" className={cn("w-full", fieldClass)}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {CATEGORIES.map((c) => (
+                  <SelectItem key={c} value={c}>
+                    {c}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </Field>
       </fieldset>
     </form>
@@ -430,11 +503,22 @@ function Field({ label, htmlFor, hint, required, children }) {
 const REORDER_TYPE = "application/x-cypflip-index";
 const TABS = [
   { id: "all", label: "ไฟล์ทั้งหมด", match: () => true },
-  { id: "uploading", label: "กำลังอัปโหลด", match: (it) => it.status === "queued" || it.status === "uploading" },
+  {
+    id: "uploading",
+    label: "กำลังอัปโหลด",
+    match: (it) => it.status === "queued" || it.status === "uploading",
+  },
   { id: "failed", label: "ล้มเหลว", match: (it) => it.status === "failed" },
 ];
 
-function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack }) {
+function UploadArea({
+  queue,
+  totalPages,
+  disabled,
+  deviceWidth,
+  merge,
+  onBack,
+}) {
   const { items, add, remove, retry, move, sortByName } = queue;
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -449,10 +533,15 @@ function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack })
     if (!files.length) return;
     const problems = [];
     const bad = files.filter((f) => !typeOf(f.name));
-    if (bad.length) problems.push(`ข้าม ${bad.length} ไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF, JPG, PNG, WebP)`);
+    if (bad.length)
+      problems.push(
+        `ข้าม ${bad.length} ไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF, JPG, PNG, WebP)`,
+      );
 
     const room = MAX_FILES - items.length;
-    const ok = files.filter((f) => typeOf(f.name)).sort((a, b) => collator.compare(a.name, b.name));
+    const ok = files
+      .filter((f) => typeOf(f.name))
+      .sort((a, b) => collator.compare(a.name, b.name));
     if (ok.length > room) problems.push(`รวมได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`);
     const accepted = [];
     let size = totalSize;
@@ -509,7 +598,18 @@ function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack })
 
       {items.length === 0 ? (
         <>
-          <Cloud className="size-12 text-brand/60" strokeWidth={1.5} />
+          <svg width="0" height="0" className="absolute" aria-hidden="true">
+            <linearGradient id="cloud-gradient" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0%" stopColor="var(--brand-border)" />
+              <stop offset="50%" stopColor="var(--brand)" />
+              <stop offset="100%" stopColor="var(--brand-border)" />
+            </linearGradient>
+          </svg>
+          <Cloud
+            className="size-12"
+            stroke="url(#cloud-gradient)"
+            strokeWidth={1.5}
+          />
           <p className="text-lg font-medium">ลากและวางไฟล์ที่นี่</p>
           <p className="text-xs text-muted-foreground">
             PDF หรือรูปภาพ (JPG, PNG, WebP) หลายไฟล์ได้ รวมไม่เกิน 100MB
@@ -520,9 +620,9 @@ function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack })
             variant="outline"
             size="sm"
             onClick={openPicker}
-            className="mt-1 border-brand/50 text-brand hover:bg-brand-soft hover:text-brand"
+            className="border-radius! border-radius-sm gradient-border mt-1"
           >
-            อัปโหลดไฟล์
+            <span className="text-brand">อัปโหลดไฟล์</span>
           </Button>
         </>
       ) : (
@@ -562,22 +662,33 @@ function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack })
               >
                 อัปโหลดไฟล์
               </Button>
-              <Button variant="secondary" onClick={sortByName} disabled={disabled}>
+              <Button
+                variant="secondary"
+                onClick={sortByName}
+                disabled={disabled}
+              >
                 เรียงอัตโนมัติ
               </Button>
             </div>
           </div>
 
           <p className="mt-3 text-xs text-muted-foreground">
-            {items.length} ไฟล์ · {totalPages} หน้า · {formatSize(totalSize)} จาก 100MB · ลากหรือกดลูกศรเพื่อจัดลำดับหน้า
+            {items.length} ไฟล์ · {totalPages} หน้า · {formatSize(totalSize)} จาก
+            100MB · ลากหรือกดลูกศรเพื่อจัดลำดับหน้า
           </p>
           {error && (
-            <p role="alert" className="mt-1 text-xs text-destructive">
-              {error}
-            </p>
+            <Alert variant="warning" className="mt-2">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
           )}
 
-          <ol className={cn("mt-3 flex min-h-0 w-full flex-1 flex-col gap-2 self-center overflow-y-auto", deviceWidth)}>
+          <ol
+            className={cn(
+              "mt-3 flex min-h-0 min-w-full flex-1 flex-col gap-2 self-center overflow-y-auto",
+              deviceWidth,
+            )}
+          >
             {visible.map((it) => {
               const index = items.indexOf(it);
               return (
@@ -586,7 +697,6 @@ function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack })
                   item={it}
                   index={index}
                   count={items.length}
-                  // จัดลำดับได้เฉพาะตอนดูไฟล์ทั้งหมด (ลำดับในแท็บกรองไม่ใช่ลำดับจริง)
                   reorderable={!disabled && tab === "all"}
                   disabled={disabled}
                   onMove={move}
@@ -595,20 +705,30 @@ function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack })
                 />
               );
             })}
-            {visible.length === 0 && <li className="py-6 text-center text-sm text-muted-foreground">ไม่มีไฟล์</li>}
+            {visible.length === 0 && (
+              <li className="py-6 text-center text-sm text-muted-foreground">
+                ไม่มีไฟล์
+              </li>
+            )}
           </ol>
 
           <div className="mt-4 flex flex-col items-center gap-2">
             <Button
               onClick={merge.onClick}
               disabled={Boolean(merge.blocker) || merge.busy}
-              className="h-auto min-h-12 rounded-full bg-brand px-10 py-2 text-base text-white hover:bg-brand/90"
+              className="h-auto min-h-12 rounded-xl bg-brand px-10 py-2 text-base text-white hover:bg-brand/90"
             >
               {merge.busy && <Loader2 className="animate-spin" />}
               รวมไฟล์และแปลงเป็น Flipbook
             </Button>
-            <p aria-live="polite" className={cn("text-xs text-muted-foreground", merge.error && "text-destructive")}>
-              {merge.error || merge.blocker || "ไฟล์จะถูกรวมตามลำดับในรายการ แล้วแปลงเป็นฉบับใหม่"}
+            <p
+              aria-live="polite"
+              className={cn(
+                "text-xs text-muted-foreground",
+                merge.error && "text-destructive",
+              )}
+            >
+              {merge.error || merge.blocker || ""}
             </p>
           </div>
         </>
@@ -617,7 +737,16 @@ function UploadArea({ queue, totalPages, disabled, deviceWidth, merge, onBack })
   );
 }
 
-function FileRow({ item, index, count, reorderable, disabled, onMove, onRemove, onRetry }) {
+function FileRow({
+  item,
+  index,
+  count,
+  reorderable,
+  disabled,
+  onMove,
+  onRemove,
+  onRetry,
+}) {
   const [over, setOver] = useState(false);
   const { file, status } = item;
 
@@ -629,13 +758,15 @@ function FileRow({ item, index, count, reorderable, disabled, onMove, onRemove, 
         e.dataTransfer.effectAllowed = "move";
       }}
       onDragOver={(e) => {
-        if (!reorderable || !e.dataTransfer.types.includes(REORDER_TYPE)) return;
+        if (!reorderable || !e.dataTransfer.types.includes(REORDER_TYPE))
+          return;
         e.preventDefault();
         setOver(true);
       }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
-        if (!reorderable || !e.dataTransfer.types.includes(REORDER_TYPE)) return;
+        if (!reorderable || !e.dataTransfer.types.includes(REORDER_TYPE))
+          return;
         e.preventDefault();
         setOver(false);
         onMove(Number(e.dataTransfer.getData(REORDER_TYPE)), index);
@@ -648,30 +779,54 @@ function FileRow({ item, index, count, reorderable, disabled, onMove, onRemove, 
         reorderable && "cursor-grab active:cursor-grabbing",
       )}
     >
-      <Menu className={cn("size-5 shrink-0", reorderable ? "text-foreground/70" : "text-muted-foreground/40")} aria-hidden="true" />
+      <Menu
+        className={cn(
+          "size-5 shrink-0",
+          reorderable ? "text-foreground/70" : "text-muted-foreground/40",
+        )}
+        aria-hidden="true"
+      />
       {item.preview ? (
-        <img src={item.preview} alt="" draggable={false} className="h-12 w-11 shrink-0 rounded border bg-white object-contain" />
+        <img
+          src={item.preview}
+          alt=""
+          draggable={false}
+          className="h-12 w-12 shrink-0 rounded border bg-white object-contain"
+        />
       ) : (
-        <span className="flex h-12 w-11 shrink-0 items-center justify-center rounded border bg-white">
-          <FileText className="size-5 text-brand" aria-hidden="true" />
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded border bg-white">
+          <FileType
+            type={getFileType(file.name)}
+            size="sm"
+            aria-hidden="true"
+          />
         </span>
       )}
 
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm">
-          <span className="mr-1.5 text-muted-foreground tabular-nums">{index + 1}.</span>
+          <span className="mr-1.5 text-muted-foreground tabular-nums">
+            {index + 1}.
+          </span>
           {file.name}
         </p>
         <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground tabular-nums">
           <FileStatus item={item} />
           <span aria-hidden="true">|</span>
           <span>{formatSize(file.size)}</span>
-          {item.pages !== null && item.type === "application/pdf" && <span className="ml-1">{item.pages} หน้า</span>}
+          {item.pages !== null && item.type === "application/pdf" && (
+            <span className="ml-1">{item.pages} หน้า</span>
+          )}
         </p>
       </div>
 
       {status === "failed" && !item.invalid && (
-        <Button variant="ghost" size="icon-sm" aria-label={`อัปโหลด ${file.name} ใหม่`} onClick={() => onRetry(item.id)}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`อัปโหลด ${file.name} ใหม่`}
+          onClick={() => onRetry(item.id)}
+        >
           <RotateCw />
         </Button>
       )}
@@ -693,7 +848,13 @@ function FileRow({ item, index, count, reorderable, disabled, onMove, onRemove, 
       >
         <ArrowUp />
       </Button>
-      <Button variant="ghost" size="icon-sm" aria-label={`ลบ ${file.name}`} disabled={disabled} onClick={() => onRemove(item.id)}>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`ลบ ${file.name}`}
+        disabled={disabled}
+        onClick={() => onRemove(item.id)}
+      >
         <Trash2 />
       </Button>
     </li>
@@ -712,7 +873,7 @@ function FileStatus({ item }) {
         </span>
       );
     case "done":
-      return <span className="text-brand">อัปโหลดสำเร็จ</span>;
+      return <span className="text-brand/90">อัปโหลดสำเร็จ!</span>;
     default:
       return (
         <span className="inline-flex items-center gap-1 text-destructive">
