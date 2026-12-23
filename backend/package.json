@@ -7,8 +7,7 @@
     "start": "node src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
     "r2:cors": "node --env-file=.env scripts/r2-cors.js",
-    "migrate:document-ids": "node --env-file=.env scripts/migrate-document-ids.js",
-    "package:create": "node --env-file=.env scripts/create-package.js"
+    "migrate:document-ids": "node --env-file=.env scripts/migrate-document-ids.js"
   },
   "keywords": [],
   "author": "",

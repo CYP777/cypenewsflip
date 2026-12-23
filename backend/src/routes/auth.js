@@ -3,7 +3,6 @@ import { DEV_USER, isDevRequest } from "../auth/dev.js";
 import { client, getOidcConfig } from "../auth/oidc.js";
 import { cookieOptions, endSession, findSession, startSession } from "../auth/session.js";
 import { upsertOAuthUser } from "../auth/user.js";
-import { activeSubscription, latestSubscription } from "../membership.js";
 
 const router = Router();
 const TX_COOKIE = "oauth_tx";
@@ -81,10 +80,7 @@ router.get("/me", async (req, res, next) => {
     const session = await findSession(req);
     if (!session) return res.status(401).json({ error: "login_required" });
     const { _id, email, firstName, lastName, role } = session.userId;
-    // endAt = วันหมดอายุรวมที่ต่ออายุไว้แล้ว
-    const [current, latest] = await Promise.all([activeSubscription(_id), latestSubscription(_id)]);
-    const subscription = current && { packageName: current.packageId?.name ?? null, endAt: latest.endAt };
-    res.json({ id: _id, email, firstName, lastName, role, subscription });
+    res.json({ id: _id, email, firstName, lastName, role });
   } catch (e) {
     next(e);
   }

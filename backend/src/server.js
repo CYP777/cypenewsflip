@@ -5,7 +5,6 @@ import cookieParser from "cookie-parser";
 import authRouter from "./routes/auth.js";
 import issuesRouter from "./routes/issue.js";
 import adminRouter from "./routes/admin.js";
-import membershipRouter, { webhookRoute } from "./routes/membership.js";
 import { connectDB } from "./db.js";
 
 const app = express();
@@ -19,8 +18,6 @@ app.use(
     credentials: true,
   })
 );
-// webhook ต้องได้ body ดิบไปตรวจลายเซ็น จึงต้องอยู่ก่อน express.json
-app.post("/api/payments/webhook", ...webhookRoute);
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 
@@ -28,7 +25,6 @@ app.get("/health", (_req, res) => res.json({ ok: true }));
 app.use("/api/auth", authRouter);
 app.use("/api/issues", issuesRouter);
 app.use("/api/admin", adminRouter);
-app.use("/api", membershipRouter);
 
 app.use((_req, res) => res.status(404).json({ error: "not_found" }));
 app.use((err, _req, res, _next) => {
