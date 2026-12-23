@@ -7,9 +7,10 @@ const TABS = [
   { id: "website", label: "ฝังบนเว็บไซต์", Section: EmbedSection },
 ];
 
-// issueId ยังไม่มีก่อนเผยแพร่ (ตอนนั้นปุ่มแชร์/คัดลอกจะปิดไว้)
-export default function SharePanel({ issueId }) {
-  const path = issueId ? encodeURIComponent(issueId) : null;
+// slug = ส่วนท้าย URL ของเอกสาร (วันที่ หรือ code เช่น magazine-0001)
+// ยังไม่มีก่อนเผยแพร่ (ตอนนั้นปุ่มแชร์/คัดลอกจะปิดไว้)
+export default function SharePanel({ slug }) {
+  const path = slug ? encodeURIComponent(slug) : null;
   const link = path && `${location.origin}/issues/${path}`;
   const embedUrl = path && `${location.origin}/embed/${path}`;
   const [tab, setTab] = useState(TABS[0].id);

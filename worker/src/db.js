@@ -21,6 +21,10 @@ export async function ensureIndexes(db) {
     .collection("issues")
     .createIndex({ issueDate: 1 }, { name: "daily_issueDate", unique: true, partialFilterExpression: { daily: true } });
   await db.collection("issues").createIndex({ issueDate: -1 });
+  // code ของเอกสารที่ไม่ใช่หนังสือพิมพ์รายวัน (/issues/<code>)
+  await db
+    .collection("issues")
+    .createIndex({ code: 1 }, { name: "code", unique: true, partialFilterExpression: { code: { $exists: true } } });
   await db.collection("issues").createIndex({ status: 1, publishAt: -1 });
   await db.collection("jobs").createIndex({ type: 1, startedAt: -1 });
   await db.collection("auditLogs").createIndex({ targetType: 1, targetId: 1, at: -1 });

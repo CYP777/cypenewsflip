@@ -35,6 +35,22 @@ const STALE_UPLOAD_MS = 60 * 60 * 1000;
 const SYSTEM_ACTOR = { type: "system", id: "ingest-job" };
 // หมวดหมู่ของหนังสือพิมพ์รายวันที่ดึงจาก Google Drive
 const DAILY_CATEGORY = "หนังสือพิมพ์รายวัน";
+// URL ของเอกสารที่ไม่ใช่หนังสือพิมพ์รายวัน: /issues/<หมวด>-<เลขรัน> เช่น magazine-0001
+// (หนังสือพิมพ์รายวันใช้ /issues/YYYY-MM-DD) หมวดใหม่ต้องเพิ่มที่นี่ ไม่อย่างนั้นได้ doc-xxxx
+const CATEGORY_CODES = {
+  [DAILY_CATEGORY]: "newspaper",
+  "นิตยสาร": "magazine",
+  "ฉบับพิเศษ": "special",
+};
+
+// เลขรันต่อหมวด เพิ่มแบบ atomic (เลขที่ใช้ไปแล้วไม่นำกลับมาใช้ แม้งานจะล้มเหลว)
+async function nextIssueCode(db, category) {
+  const prefix = CATEGORY_CODES[category] ?? "doc";
+  const counter = await db
+    .collection("counters")
+    .findOneAndUpdate({ _id: `issueCode:${prefix}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" });
+  return `${prefix}-${String(counter.seq).padStart(4, "0")}`;
+}
 const issueLabel = (r) => r.issueTitle || r.issueDate;
 
 let driveClient;
@@ -184,6 +200,9 @@ async function buildIssue(
     }
   }
 
+  // เอกสารเดิมเก็บ code เดิมไว้ ลิงก์ที่แชร์ไปแล้วจึงไม่เสีย
+  const code = !daily && !existing?.code ? await nextIssueCode(db, category ?? existing?.category) : null;
+
   const now = new Date();
   await db.collection("issues").updateOne(
     { _id: id },
@@ -192,6 +211,7 @@ async function buildIssue(
         issueDate,
         ...(daily ? { daily: true } : {}),
         ...(category ? { category } : {}),
+        ...(code ? { code } : {}),
         // ถ้าแอดมินถอนการเผยแพร่ไว้ ให้คงสถานะนั้น
         status: existing?.status === "unpublished" ? "unpublished" : "ready",
         // เวลาที่ Admin ตั้งตอนอัปโหลด > เวลาที่เคยเลื่อนไว้ > 05:00 ของวันนั้น
@@ -238,6 +258,8 @@ async function withWorkDir(name, fn) {
 
 const EXISTING_FIELDS = {
   version: 1,
+  code: 1,
+  category: 1,
   issueTitle: 1,
   status: 1,
   publishAt: 1,

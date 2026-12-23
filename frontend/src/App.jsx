@@ -12,7 +12,8 @@ import Home from "./pages/admin/dashboard/Home.jsx";
 import Folder from "./pages/admin/dashboard/Folder.jsx";
 import "./App.css";
 
-// เว็บเดิมลิงก์เข้ามาได้ที่ / (ฉบับล่าสุด) หรือ /issues/YYYY-MM-DD (ฉบับตามวันที่)
+// เว็บเดิมลิงก์เข้ามาได้ที่ / (ฉบับล่าสุด) หรือ /issues/YYYY-MM-DD (หนังสือพิมพ์รายวัน)
+// เอกสารอื่นอยู่ที่ /issues/<code> เช่น /issues/magazine-0001
 export default function App() {
   return (
     <BrowserRouter>

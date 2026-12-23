@@ -1,17 +1,24 @@
 import { useEffect } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import Flipbook from "@/components/Flipbook";
 import { ErrorMessage, Loading } from "@/components/Status";
 import { getIssuePages } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
 import { issueLabel } from "@/lib/issue";
 
-// :id เป็น id ของเอกสาร หรือวันที่ (ลิงก์เดิมของหนังสือพิมพ์รายวัน)
+// :id เป็นวันที่ (หนังสือพิมพ์รายวัน) หรือ code ของเอกสารอื่น เช่น magazine-0001
+// ลิงก์เก่าที่ใช้ id ของเอกสาร จะถูกเปลี่ยน URL เป็นแบบหลัก
 // embed: ใช้ใน /embed/:id ไม่มีหัวเรื่อง เต็มความสูงของ iframe
 function Reader({ embed = false }) {
   const { id } = useParams();
   const { data: issue, error } = useFetch(id, () => getIssuePages(id));
   const title = issue ? issueLabel(issue) : null;
+  const navigate = useNavigate();
+  const slug = issue?.slug;
+
+  useEffect(() => {
+    if (slug && slug !== id) navigate(`/${embed ? "embed" : "issues"}/${slug}`, { replace: true });
+  }, [slug, id, embed, navigate]);
 
   useEffect(() => {
     if (title) document.title = title;

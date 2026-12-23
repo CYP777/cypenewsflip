@@ -19,16 +19,29 @@ const pageLimiter = rateLimitPerMember({
 
 // ฉบับที่เผยแพร่แล้ว
 const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
-// :id เป็น id ของเอกสาร หรือวันที่ (ลิงก์เดิม /issues/YYYY-MM-DD = หนังสือพิมพ์รายวันของวันนั้น)
+const ISSUE_CODE = /^[a-z]+-\d+$/;
+// :id ใน /issues/:id
+//   YYYY-MM-DD = หนังสือพิมพ์รายวันของวันนั้น, <หมวด>-<เลขรัน> = เอกสารอื่น (code)
+//   id ของเอกสารยังรับไว้ให้ลิงก์เก่าใช้ได้ (หน้าเว็บเปลี่ยน URL เป็น slug ให้)
 const issueKey = (id) =>
-  mongoose.isObjectIdOrHexString(id) ? { _id: id } : ISO_DATE.test(id) ? { issueDate: id, daily: true } : null;
+  ISO_DATE.test(id)
+    ? { issueDate: id, daily: true }
+    : ISSUE_CODE.test(id)
+      ? { code: id }
+      : mongoose.isObjectIdOrHexString(id)
+        ? { _id: id }
+        : null;
+// ส่วนท้ายของ URL หลักของเอกสาร (เอกสารเก่าที่ยังไม่มี code ใช้ id)
+const issueSlug = (it) => (it.daily ? it.issueDate : (it.code ?? String(it._id)));
+const SLUG_FIELDS = { issueDate: 1, daily: 1, code: 1 };
 const findIssue = (key) =>
-  Issue.findOne({ ...key, ...visible() }, { issueDate: 1, issueTitle: 1, category: 1, pageCount: 1, pages: 1 }).lean();
+  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1 }).lean();
 
-const LIST_FIELDS = { issueDate: 1, issueTitle: 1, category: 1, pageCount: 1, cover: 1 };
+const LIST_FIELDS = { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, cover: 1 };
 const NEWEST = { issueDate: -1, publishAt: -1 };
 const toListItem = async (it) => ({
   id: it._id,
+  slug: issueSlug(it),
   issueDate: it.issueDate,
   issueTitle: it.issueTitle ?? null,
   category: it.category ?? null,
@@ -103,6 +116,7 @@ router.get("/:id/pages", requireSubscriber, async (req, res, next) => {
     res.set("Cache-Control", "no-store");
     res.json({
       id: issue._id,
+      slug: issueSlug(issue),
       issueDate: issue.issueDate,
       issueTitle: issue.issueTitle ?? null,
       category: issue.category ?? null,

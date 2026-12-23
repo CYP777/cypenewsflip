@@ -82,7 +82,7 @@ export default function Archive() {
           {issues.map((it) => (
             <li key={it.id}>
               <Link
-                to={`/issues/${it.id}`}
+                to={`/issues/${it.slug}`}
                 className="group block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <img
