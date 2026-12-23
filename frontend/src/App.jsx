@@ -5,6 +5,7 @@ import Archive from "./pages/user/Archive.jsx";
 import Latest from "./pages/user/Latest.jsx";
 import Reader from "./pages/user/Reader.jsx";
 import Embed from "./pages/user/Embed.jsx";
+import Packages from "./pages/user/Packages.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import CreateFlip from "./pages/admin/flipbook/CreateFlip.jsx";
 import Home from "./pages/admin/dashboard/Home.jsx";
@@ -28,6 +29,7 @@ export default function App() {
           <Route index element={<Latest />} />
           <Route path="issues/:id" element={<Reader />} />
           <Route path="archive" element={<Archive />} />
+          <Route path="packages" element={<Packages />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

@@ -7,6 +7,12 @@ export function Loading() {
 
 // ข้อความ error มาตรฐาน; 401 กำลังถูกส่งไปหน้า login อยู่แล้ว
 export function ErrorMessage({ error, notFound }) {
+  if (error.message === "subscription_required")
+    return (
+      <p className="p-6 text-center text-muted-foreground">
+        {isFramed ? "เอกสารนี้อ่านได้เฉพาะสมาชิก" : "กำลังไปหน้าสมัครสมาชิก…"}
+      </p>
+    );
   if (error.status === 401 && isFramed)
     return <p className="p-6 text-center text-muted-foreground">กรุณาเข้าสู่ระบบเพื่ออ่านเอกสารนี้</p>;
   if (error.status === 401) return <p className="p-6 text-center text-muted-foreground">กำลังไปหน้าเข้าสู่ระบบ…</p>;

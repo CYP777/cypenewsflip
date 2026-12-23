@@ -2,7 +2,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
-import { requireMember } from '../middleware/requireMember.js';
+import { requireSubscriber } from '../middleware/requireSubscriber.js';
 import { rateLimitPerMember } from '../middleware/rateLimit.js';
 
 const router = Router();
@@ -37,7 +37,7 @@ const toListItem = async (it) => ({
 });
 
 // GET /api/issues?month=2026-11&category=...&limit=100
-router.get("/", requireMember, async (req, res, next) => {
+router.get("/", requireSubscriber, async (req, res, next) => {
   try {
     const filter = visible();
     const { month, category } = req.query;
@@ -60,7 +60,7 @@ router.get("/", requireMember, async (req, res, next) => {
 });
 
 // GET /api/issues/categories  หมวดหมู่ที่มีเอกสารเผยแพร่อยู่
-router.get("/categories", requireMember, async (_req, res, next) => {
+router.get("/categories", requireSubscriber, async (_req, res, next) => {
   try {
     const list = await Issue.distinct("category", visible());
     res.json(list.filter(Boolean).sort((a, b) => a.localeCompare(b, "th")));
@@ -71,7 +71,7 @@ router.get("/categories", requireMember, async (_req, res, next) => {
 });
 
 // GET /api/issues/latest
-router.get("/latest", requireMember, async (_req, res, next) => {
+router.get("/latest", requireSubscriber, async (_req, res, next) => {
   try {
     const latest = await Issue.findOne(visible(), LIST_FIELDS).sort(NEWEST).lean();
     if (!latest) return res.status(404).json({ error: "no_issue" });
@@ -84,7 +84,7 @@ router.get("/latest", requireMember, async (_req, res, next) => {
 
 // GET /api/issues/:id/pages
 // คืนเฉพาะข้อมูลหน้าและ thumb ส่วนภาพ read/zoom ต้องขอทีละหน้า (ดู route ถัดไป)
-router.get("/:id/pages", requireMember, async (req, res, next) => {
+router.get("/:id/pages", requireSubscriber, async (req, res, next) => {
   try {
     const key = issueKey(req.params.id);
     if (!key) return res.status(404).json({ error: "not_found" });
@@ -118,7 +118,7 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
 
 // GET /api/issues/:id/pages/:pageNo?size=read|zoom
 // เซ็น URL ให้ทีละหน้า อายุสั้น และจำกัดจำนวนครั้งต่อสมาชิก
-router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
+router.get("/:id/pages/:pageNo", requireSubscriber, pageLimiter, async (req, res, next) => {
   try {
     const key = issueKey(req.params.id);
     const pageNo = Number(req.params.pageNo);

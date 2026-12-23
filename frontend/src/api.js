@@ -21,6 +21,11 @@ async function request(path, { method = "GET", body } = {}) {
     const body = await res.json().catch(() => ({}));
     const err = new Error(body.error || `http_${res.status}`);
     err.status = res.status;
+    // ยังไม่มีแพ็กเกจ: ไปหน้าสมัครสมาชิกแล้วกลับมาหน้าเดิม (ใน iframe ให้เว็บแม่พาไปเอง)
+    if (err.message === "subscription_required") {
+      if (isFramed) notifyParent("flipbook:subscription_required");
+      else location.assign(`/packages?returnTo=${encodeURIComponent(location.pathname + location.search)}`);
+    }
     throw err;
   }
   return res.json();
@@ -40,6 +45,12 @@ export async function logout() {
 }
 
 export const getMe = () => get("/api/auth/me");
+
+// สมาชิก (P1.10) -> { packages, methods, mock }
+export const listPackages = () => get("/api/packages");
+export const createOrder = (packageId, method) => request("/api/orders", { method: "POST", body: { packageId, method } });
+// gateway จำลอง result: "paid" | "failed"
+export const mockPay = (orderId, result) => request(`/api/orders/${orderId}/mock-pay`, { method: "POST", body: { result } });
 export const listIssues = (month, category) =>
   get(`/api/issues?${new URLSearchParams({ month, ...(category ? { category } : {}) })}`);
 export const listCategories = () => get("/api/issues/categories");
