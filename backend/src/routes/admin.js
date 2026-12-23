@@ -71,6 +71,7 @@ const toSummary = async (it) => ({
   lastError: it.lastError ?? null,
   updatedAt: it.updatedAt,
   coverThumbUrl: it.cover?.thumb ? await signGet(it.cover.thumb, SIGNED_URL_TTL) : null,
+  coverLargeUrl: it.cover?.large ? await signGet(it.cover.large, SIGNED_URL_TTL) : null,
 });
 
 const SUMMARY_FIELDS = {
@@ -87,6 +88,7 @@ const SUMMARY_FIELDS = {
   lastError: 1,
   updatedAt: 1,
   "cover.thumb": 1,
+  "cover.large": 1,
   "sourceFile.uploadId": 1,
 };
 
