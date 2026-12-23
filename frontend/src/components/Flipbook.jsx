@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import HTMLFlipBook from "react-pageflip";
 import { BookOpen, ChevronLeft, ChevronRight, File, GalleryHorizontal, Maximize, Minimize, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -249,17 +249,33 @@ function PageJump({ current, total, onJump }) {
 // เช็กแนวตั้งด้วยเพราะ iPad Pro 13" แนวตั้งกว้าง 1032px
 // หมุนจอแล้วเปลี่ยนตาม (ทับค่าที่ผู้อ่านกดสลับเองไว้)
 const SINGLE_QUERY = "(orientation: portrait), (max-width: 1023px)";
+const useMediaQuery = (query) =>
+  useSyncExternalStore(
+    (onChange) => {
+      const mql = window.matchMedia(query);
+      mql.addEventListener("change", onChange);
+      return () => mql.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+  );
 const defaultLayout = () => (window.matchMedia(SINGLE_QUERY).matches ? "single" : "double");
 
-// toolbarPosition: ตำแหน่งแถบเครื่องมือเทียบกับเล่ม (bottom | top | left | right) เลือกจากแผงธีมในหน้าสร้าง
+// พีซี = กว้างตั้งแต่ 1024px (จุดเดียวกับที่เปลี่ยนเป็นหน้าคู่) ต่ำกว่านั้นนับเป็นมือถือ/แท็บเล็ต
+const DESKTOP_QUERY = "(min-width: 1024px)";
+const DEFAULT_TOOLBAR = { mobile: DEFAULT_TOOLBAR_POSITION, desktop: DEFAULT_TOOLBAR_POSITION };
+
+// toolbarPosition: { mobile, desktop } ตำแหน่งแถบเครื่องมือเทียบกับเล่ม (bottom | top | left | right)
+// แยกตามหน้าจอ เลือกจากแผงธีมในหน้าสร้าง
 export default function Flipbook({
   issueId,
   issueDate,
   pages,
   viewer,
   watermarkMode = "hidden",
-  toolbarPosition = DEFAULT_TOOLBAR_POSITION,
+  toolbarPosition: positions,
 }) {
+  const desktop = useMediaQuery(DESKTOP_QUERY);
+  const toolbarPosition = (positions ?? DEFAULT_TOOLBAR)[desktop ? "desktop" : "mobile"];
   const [index, setIndex] = useState(0);
   const [zoomLevel, setZoomLevel] = useState(0);
   const [layout, setLayout] = useState(defaultLayout);

@@ -40,7 +40,7 @@ const allowedFor = (member, issue) =>
 // รายการ/ค้นหาเอกสารเป็นของหน้าอ่านบนเว็บเรา ไม่เปิดให้ token ของหน้า embed
 const noEmbed = (req, res, next) => (req.member.doc ? res.status(403).json({ error: "forbidden" }) : next());
 const findIssue = (key) =>
-  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1 }).lean();
+  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1, settingsOverride: 1 }).lean();
 
 const LIST_FIELDS = { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, cover: 1 };
 const NEWEST = { issueDate: -1, publishAt: -1 };
@@ -130,6 +130,8 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
       viewer: req.member.label,
       // โหมดลายน้ำ: เว็บแม่เลือกผ่าน token ของหน้า embed ไม่อย่างนั้นแบบมองไม่เห็น
       watermark: req.member.wm ?? "hidden",
+      // ตำแหน่งแถบเครื่องมือ { mobile, desktop } จากแผงธีม (null = ค่าเริ่มต้น)
+      toolbarPosition: issue.settingsOverride?.toolbarPosition ?? null,
       pages,
     });
   }

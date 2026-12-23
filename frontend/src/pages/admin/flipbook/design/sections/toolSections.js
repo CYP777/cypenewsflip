@@ -93,7 +93,7 @@ export const TOOL_SECTIONS = [
             type: "number",
             default: 1,
             min: 1,
-            max: 5,
+            max: 255,
           },
         ],
       },

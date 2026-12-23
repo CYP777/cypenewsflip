@@ -125,6 +125,7 @@ export function EmbedSection({ embedUrl }) {
       </div>
       <Textarea
         id="share-embed"
+        disabled
         readOnly
         rows={4}
         value={code}

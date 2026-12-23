@@ -87,8 +87,6 @@ const ERRORS = {
   too_large: "ไฟล์รวมกันใหญ่เกิน 100MB",
   too_many_files: `รวมได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`,
   invalid_file: "มีไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF และรูปภาพ JPG, PNG, WebP)",
-  invalid_title: "ชื่อหนังสือต้องไม่ว่างและยาวไม่เกิน 200 ตัวอักษร",
-  invalid_category: "เลือกหมวดหมู่",
   invalid_publish_at: "เวลาเผยแพร่ไม่ถูกต้อง",
   file_missing: "มีไฟล์ที่ยังขึ้นที่เก็บไม่ครบ ลองลบแล้วอัปโหลดไฟล์นั้นใหม่",
   put_failed: "อัปโหลดไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่",
@@ -301,21 +299,14 @@ export default function CreateFlip() {
           ? "กำลังอ่านจำนวนหน้าของไฟล์ PDF…"
           : totalPages > MAX_PAGES
             ? `จำนวนหน้ารวม ${totalPages} หน้า เกิน ${MAX_PAGES} หน้า`
-            : !form.title.trim()
-              ? "ใส่ชื่อหนังสือในแผงข้อมูลหนังสือ"
-              : !form.category
-                ? "เลือกหมวดหมู่ในแผงข้อมูลหนังสือ"
-                : null;
+              : null;
 
   const merge = async () => {
     if (blocker || merging) return;
     setMergeError("");
     setMerging(true);
     try {
-      // สร้างเป็นเอกสารใหม่เสมอ วันที่ของเอกสาร = วันที่อัปโหลด (backend กำหนด)
       await mergeUpload({
-        issueTitle: form.title.trim(),
-        category: form.category,
         files: items.map((it) => ({
           key: it.key,
           name: it.file.name,
@@ -372,7 +363,7 @@ export default function CreateFlip() {
                   disabled={merging}
                 />
               ) : (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground text-center">
                   ส่วนนี้ยังไม่พร้อมใช้งาน
                 </p>
               )}

@@ -10,6 +10,7 @@ const uploadSchema = new Schema(
     issueTitle: { type: String, trim: true, maxlength: 200 },
     category: { type: String, trim: true, maxlength: 100 },
     publishAt: { type: Date, required: true },
+    settingsOverride: { type: Schema.Types.Mixed, default: undefined }, // worker คัดลอกไปที่ Issue.settingsOverride
     files: [
       new Schema(
         { key: { type: String, required: true }, name: String, size: Number, type: { type: String } },

@@ -94,6 +94,6 @@ export function BannerSection({ banners, add, remove, disabled }) {
 
 export function SaleSection() {
   return (
-    <p className="text-sm text-muted-foreground">ส่วนนี้ยังไม่พร้อมใช้งาน</p>
+    <p className="text-sm text-muted-foreground text-center">ส่วนนี้ยังไม่พร้อมใช้งาน</p>
   );
 }
