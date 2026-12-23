@@ -18,5 +18,6 @@ export const DEFAULT_DESIGN = {
       item.default,
     ]),
   ),
-  toolbar_position: DEFAULT_TOOLBAR_POSITION,
+  toolbar_position_mobile: DEFAULT_TOOLBAR_POSITION,
+  toolbar_position_desktop: DEFAULT_TOOLBAR_POSITION,
 };

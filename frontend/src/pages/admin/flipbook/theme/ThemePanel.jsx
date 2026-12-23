@@ -1,52 +1,35 @@
-import { TOOLBAR_POSITIONS, isVerticalToolbar } from "@/lib/flipbookTheme";
-import { cn } from "@/lib/utils";
+import { useState } from "react";
+import TabsToggle from "../TabsToggle";
+import { DesktopSection, MobileSection } from "./ThemeSections";
 
-// แผง "ธีม": เลือกรูปแบบการจัดวางแถบเครื่องมือกับเล่ม Flipbook
+const TABS = [
+  { id: "mobile", label: "บนมือถือ/แท็บเล็ต", Section: MobileSection },
+  { id: "desktop", label: "บนพีซี", Section: DesktopSection },
+];
+
+// แผง "ธีม": เลือกรูปแบบการจัดวางแถบเครื่องมือกับเล่ม Flipbook แยกตามหน้าจอ
 export default function ThemePanel({ design, setDesignField, disabled }) {
-  const value = design.toolbar_position;
+  const [tab, setTab] = useState(TABS[0].id);
+  const { Section } = TABS.find((t) => t.id === tab);
 
   return (
-    <fieldset disabled={disabled} className="flex flex-col gap-3">
-      <legend className="mb-3 text-sm font-medium">รูปแบบการจัดวาง</legend>
-      <div role="radiogroup" aria-label="รูปแบบการจัดวาง" className="grid grid-cols-2 gap-3">
-        {TOOLBAR_POSITIONS.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={value === id}
-            onClick={() => setDesignField("toolbar_position", id)}
-            className={cn(
-              "flex flex-col items-center gap-2 rounded-xl border border-brand/25 p-2 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50",
-              value === id && "border-brand bg-brand-soft text-brand hover:bg-brand-soft"
-            )}
-          >
-            <LayoutSketch position={id} />
-            {label}
-          </button>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
-// ภาพย่อของรูปแบบ: กล่องใหญ่ = เล่ม, แถบทึบ = แถบเครื่องมือ
-function LayoutSketch({ position }) {
-  const vertical = isVerticalToolbar(position);
-  return (
-    <div
-      aria-hidden="true"
-      className={cn(
-        "flex aspect-4/3 w-full gap-1 rounded-md bg-muted p-1.5",
-        vertical ? "flex-row" : "flex-col",
-        (position === "top" || position === "left") && (vertical ? "flex-row-reverse" : "flex-col-reverse")
-      )}
-    >
-      <div className="flex flex-1 justify-center gap-px rounded-sm bg-background p-1">
-        <div className="w-2/5 rounded-[2px] bg-current/15" />
-        <div className="w-2/5 rounded-[2px] bg-current/15" />
-      </div>
-      <div className={cn("rounded-sm bg-current/50", vertical ? "w-2" : "h-2")} />
+    <div className="flex flex-col gap-5">
+      <TabsToggle
+        tabs={TABS}
+        value={tab}
+        onChange={setTab}
+        label="ประเภทหน้าจอ"
+        idPrefix="theme"
+      />
+      <fieldset
+        id={`theme-panel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`theme-tab-${tab}`}
+        disabled={disabled}
+        className="flex flex-col gap-5"
+      >
+        <Section design={design} setDesignField={setDesignField} />
+      </fieldset>
     </div>
   );
 }
