@@ -27,6 +27,10 @@ const READ_WIDTH = Number(process.env.READ_WIDTH || 1200);
 const THUMB_WIDTH = Number(process.env.THUMB_WIDTH || 200);
 const COVER_THUMB_WIDTH = Number(process.env.COVER_THUMB_WIDTH || 300);
 const WEBP_QUALITY = Number(process.env.WEBP_QUALITY || 80);
+// ปกใหญ่: หน้าแรกเรนเดอร์ละเอียดกว่าหน้าอื่น แล้วเก็บเป็นไฟล์แยก
+const COVER_DPI = Number(process.env.COVER_DPI || 300);
+const COVER_LARGE_WIDTH = Number(process.env.COVER_LARGE_WIDTH || 3000);
+const COVER_QUALITY = Number(process.env.COVER_QUALITY || 92);
 // จำนวนหน้ารวมต่อฉบับ (ทุกไฟล์รวมกัน)
 const MAX_PAGES = 200;
 const IMAGE_FORMATS = new Set(["jpeg", "png", "webp"]);
@@ -131,10 +135,10 @@ async function inspectSource(src) {
 }
 
 // แปลงหน้าที่ pageNo ของไฟล์ต้นฉบับเป็น PNG แล้วคืน path
-async function renderSourcePage(src, pageNo, base) {
+async function renderSourcePage(src, pageNo, base, dpi = DPI) {
   const png = `${base}.png`;
   if (src.kind === "pdf") {
-    await run("pdftoppm", ["-f", `${pageNo}`, "-l", `${pageNo}`, "-r", `${DPI}`, "-png", "-singlefile", src.path, base]);
+    await run("pdftoppm", ["-f", `${pageNo}`, "-l", `${pageNo}`, "-r", `${dpi}`, "-png", "-singlefile", src.path, base]);
   } else {
     // หมุนตาม EXIF (รูปจากกล้อง/มือถือ)
     await sharp(src.path).rotate().png().toFile(png);
@@ -148,8 +152,8 @@ async function md5File(filePath) {
   return h.digest("hex");
 }
 
-const webp = (src, width) =>
-  src.clone().resize({ width, withoutEnlargement: true }).webp({ quality: WEBP_QUALITY }).toBuffer();
+const webp = (src, width, quality = WEBP_QUALITY) =>
+  src.clone().resize({ width, withoutEnlargement: true }).webp({ quality }).toBuffer();
 
 // ---------- สร้างฉบับ ----------
 
@@ -177,7 +181,7 @@ async function buildIssue(
   for (const [i, src] of sources.entries()) {
     for (let p = 1; p <= counts[i]; p++) {
       n++;
-      const png = await renderSourcePage(src, p, path.join(work, `p${n}`));
+      const png = await renderSourcePage(src, p, path.join(work, `p${n}`), n === 1 ? Math.max(DPI, COVER_DPI) : DPI);
 
       const img = sharp(png);
       const meta = await img.metadata();
@@ -191,7 +195,8 @@ async function buildIssue(
       await putObject(images.thumb, await webp(img, THUMB_WIDTH), "image/webp");
 
       if (n === 1) {
-        cover = { large: images.read, thumb: `${prefix}/cover-thumb.webp` };
+        cover = { large: `${prefix}/cover-large.webp`, thumb: `${prefix}/cover-thumb.webp` };
+        await putObject(cover.large, await webp(img, COVER_LARGE_WIDTH, COVER_QUALITY), "image/webp");
         await putObject(cover.thumb, await webp(img, COVER_THUMB_WIDTH), "image/webp");
       }
 
