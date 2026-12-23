@@ -36,6 +36,8 @@ import { inspectPdf } from "@/lib/pdfInfo";
 import { cn } from "@/lib/utils";
 import DesignPanel from "./design/DesignPanel";
 import { DEFAULT_DESIGN } from "./design/sections";
+import MonetizePanel from "./monetize/MonetizePanel";
+import { useBanners } from "./monetize/MonetizeSections";
 import SharePanel from "./share/SharePanel";
 import ThemePanel from "./theme/ThemePanel";
 
@@ -254,6 +256,7 @@ export default function CreateFlip() {
   });
   const [design, setDesign] = useState(DEFAULT_DESIGN);
   const queue = useUploadQueue();
+  const banners = useBanners();
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState("");
 
@@ -354,6 +357,8 @@ export default function CreateFlip() {
               ) : section === "share" ? (
                 // เอกสารยังไม่มี id จนกว่าจะเผยแพร่ ลิงก์จึงยังว่าง
                 <SharePanel />
+              ) : section === "revenue" ? (
+                <MonetizePanel banners={banners} disabled={merging} />
               ) : (
                 <p className="text-sm text-muted-foreground">
                   ส่วนนี้ยังไม่พร้อมใช้งาน
