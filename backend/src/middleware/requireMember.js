@@ -7,16 +7,17 @@ import { bearerToken, verifyEmbedToken } from "../auth/bearer.js";
 // Admin/ผู้ผลิตเนื้อหา login ผ่าน OAuth องค์กร (cookie session)
 export async function requireMember(req, res, next) {
   try {
-    if (isDevRequest(req)) {
-      req.member = { id: DEV_USER.id, label: "dev", role: DEV_USER.role };
-      return next();
-    }
-
+    // token ของหน้า embed ก่อน dev token: ตอน dev หน้าเว็บส่งทั้งคู่ ต้องทดสอบสิทธิ์ตาม token ได้
     const token = bearerToken(req);
     if (token) {
       const t = verifyEmbedToken(token);
       if (!t) return res.status(401).json({ error: "login_required" });
       req.member = { id: `embed:${t.sub}`, label: t.name ?? t.sub, role: "reader", doc: t.doc };
+      return next();
+    }
+
+    if (isDevRequest(req)) {
+      req.member = { id: DEV_USER.id, label: "dev", role: DEV_USER.role };
       return next();
     }
 

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <title>เว็บแม่จำลอง (ทดสอบ embed)</title>
+  <style>
+    body { margin: 0; font: 14px system-ui, sans-serif; display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; padding: 8px; border-bottom: 1px solid #ddd; }
+    label { display: grid; gap: 2px; font-size: 12px; color: #555; }
+    input { font: inherit; padding: 4px 6px; }
+    iframe { width: 100%; height: 100%; border: 0; }
+    #log { margin: 0; height: 120px; overflow: auto; padding: 6px 8px; background: #111; color: #9f9; font: 12px ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <form id="f">
+    <label>slug เอกสาร <input name="doc" value="2026-12-17" required /></label>
+    <label>ลายน้ำ (name) <input name="name" value="ผู้อ่านทดสอบ" /></label>
+    <label>อายุ token (วินาที) <input name="ttl" type="number" min="1" value="900" /></label>
+    <label>token ให้อ่าน slug <input name="tokenDoc" placeholder="(เว้นว่าง = ตรงกับเอกสาร)" /></label>
+    <label><span><input name="deny" type="checkbox" /> ไม่ส่ง token</span></label>
+    <button>เปิด</button>
+  </form>
+  <iframe id="frame" title="Flipbook" allowfullscreen></iframe>
+  <pre id="log"></pre>
+  <script>
+    const FLIPBOOK_URL = "__FLIPBOOK_URL__";
+    const ORIGIN = new URL(FLIPBOOK_URL).origin;
+    const form = document.getElementById("f");
+    const frame = document.getElementById("frame");
+    const log = (m) => {
+      const el = document.getElementById("log");
+      el.textContent += `${new Date().toLocaleTimeString()}  ${m}\n`;
+      el.scrollTop = el.scrollHeight;
+    };
+    const val = (n) => form.elements[n].value.trim();
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      frame.src = `${FLIPBOOK_URL}/embed/${encodeURIComponent(val("doc"))}`;
+      log(`iframe -> ${frame.src}`);
+    });
+
+    // ทำตาม docs/embed.md ข้อ 3
+    addEventListener("message", async (e) => {
+      if (e.origin !== ORIGIN) return;
+      log(`<- ${JSON.stringify(e.data)}`);
+      if (e.data?.type !== "flipbook:ready" && e.data?.type !== "flipbook:token_expired") return;
+      if (form.elements.deny.checked) return log("(ไม่ส่ง token)");
+      const q = new URLSearchParams({ doc: val("tokenDoc") || val("doc"), name: val("name"), ttl: val("ttl") });
+      const token = await fetch(`/token?${q}`).then((r) => r.text());
+      e.source.postMessage({ type: "flipbook:token", token }, ORIGIN);
+      log(`-> flipbook:token (doc=${q.get("doc")}, ttl=${q.get("ttl")}s)`);
+    });
+
+    form.requestSubmit();
+  </script>
+</body>
+</html>

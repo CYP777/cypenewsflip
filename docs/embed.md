@@ -57,3 +57,13 @@ addEventListener("message", async (e) => {
 
 - `VITE_EMBED_ORIGINS` (frontend, ตอน build): origin ของเว็บคุณ เช่น `https://www.example.com` (คั่นหลายเว็บด้วย `,`)
 - `EMBED_TOKEN_SECRET` (backend)
+
+## ทดสอบด้วยเว็บแม่จำลอง
+
+`examples/embed-host` เป็นเว็บแม่จำลองที่ทำตามเอกสารนี้ (เซ็น token ให้ทุกคำขอ ใช้ตอน dev เท่านั้น)
+
+1. ตั้ง `VITE_EMBED_ORIGINS=http://localhost:5176` ใน `frontend/.env` แล้วรัน frontend ใหม่
+2. รัน `node --env-file=backend/.env examples/embed-host/server.mjs` (ใช้ `EMBED_TOKEN_SECRET` เดียวกับ backend)
+3. เปิด http://localhost:5176
+
+ในหน้านั้นเปลี่ยน slug, ลายน้ำ, อายุ token, ให้ token อ่านเอกสารอื่น หรือไม่ส่ง token ได้ และดูข้อความ postMessage ที่กล่องด้านล่าง
