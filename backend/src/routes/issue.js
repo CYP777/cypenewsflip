@@ -2,7 +2,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
-import { requireSubscriber } from '../middleware/requireSubscriber.js';
+import { requireMember } from '../middleware/requireMember.js';
 import { rateLimitPerMember } from '../middleware/rateLimit.js';
 
 const router = Router();
@@ -34,6 +34,11 @@ const issueKey = (id) =>
 // ส่วนท้ายของ URL หลักของเอกสาร (เอกสารเก่าที่ยังไม่มี code ใช้ id)
 const issueSlug = (it) => (it.daily ? it.issueDate : (it.code ?? String(it._id)));
 const SLUG_FIELDS = { issueDate: 1, daily: 1, code: 1 };
+// token ของหน้า embed อ่านได้เฉพาะเอกสารที่เว็บแม่ระบุ (doc = slug หรือ id)
+const allowedFor = (member, issue) =>
+  !member.doc || member.doc === issueSlug(issue) || member.doc === String(issue._id);
+// รายการ/ค้นหาเอกสารเป็นของหน้าอ่านบนเว็บเรา ไม่เปิดให้ token ของหน้า embed
+const noEmbed = (req, res, next) => (req.member.doc ? res.status(403).json({ error: "forbidden" }) : next());
 const findIssue = (key) =>
   Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1 }).lean();
 
@@ -50,7 +55,7 @@ const toListItem = async (it) => ({
 });
 
 // GET /api/issues?month=2026-11&category=...&limit=100
-router.get("/", requireSubscriber, async (req, res, next) => {
+router.get("/", requireMember, noEmbed, async (req, res, next) => {
   try {
     const filter = visible();
     const { month, category } = req.query;
@@ -73,7 +78,7 @@ router.get("/", requireSubscriber, async (req, res, next) => {
 });
 
 // GET /api/issues/categories  หมวดหมู่ที่มีเอกสารเผยแพร่อยู่
-router.get("/categories", requireSubscriber, async (_req, res, next) => {
+router.get("/categories", requireMember, noEmbed, async (_req, res, next) => {
   try {
     const list = await Issue.distinct("category", visible());
     res.json(list.filter(Boolean).sort((a, b) => a.localeCompare(b, "th")));
@@ -84,7 +89,7 @@ router.get("/categories", requireSubscriber, async (_req, res, next) => {
 });
 
 // GET /api/issues/latest
-router.get("/latest", requireSubscriber, async (_req, res, next) => {
+router.get("/latest", requireMember, noEmbed, async (_req, res, next) => {
   try {
     const latest = await Issue.findOne(visible(), LIST_FIELDS).sort(NEWEST).lean();
     if (!latest) return res.status(404).json({ error: "no_issue" });
@@ -97,13 +102,13 @@ router.get("/latest", requireSubscriber, async (_req, res, next) => {
 
 // GET /api/issues/:id/pages
 // คืนเฉพาะข้อมูลหน้าและ thumb ส่วนภาพ read/zoom ต้องขอทีละหน้า (ดู route ถัดไป)
-router.get("/:id/pages", requireSubscriber, async (req, res, next) => {
+router.get("/:id/pages", requireMember, async (req, res, next) => {
   try {
     const key = issueKey(req.params.id);
     if (!key) return res.status(404).json({ error: "not_found" });
 
     const issue = await findIssue(key);
-    if (!issue) return res.status(404).json({ error: "not_found" });
+    if (!issue || !allowedFor(req.member, issue)) return res.status(404).json({ error: "not_found" });
 
     const pages = await Promise.all(
       issue.pages.map(async (page) => ({
@@ -132,7 +137,7 @@ router.get("/:id/pages", requireSubscriber, async (req, res, next) => {
 
 // GET /api/issues/:id/pages/:pageNo?size=read|zoom
 // เซ็น URL ให้ทีละหน้า อายุสั้น และจำกัดจำนวนครั้งต่อสมาชิก
-router.get("/:id/pages/:pageNo", requireSubscriber, pageLimiter, async (req, res, next) => {
+router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
   try {
     const key = issueKey(req.params.id);
     const pageNo = Number(req.params.pageNo);
@@ -142,7 +147,7 @@ router.get("/:id/pages/:pageNo", requireSubscriber, pageLimiter, async (req, res
     if (!PAGE_SIZES.has(size)) return res.status(400).json({ error: "invalid_size" });
 
     const issue = await findIssue(key);
-    const page = issue?.pages.find((p) => p.pageNo === pageNo);
+    const page = issue && allowedFor(req.member, issue) ? issue.pages.find((p) => p.pageNo === pageNo) : null;
     if (!page) return res.status(404).json({ error: "not_found" });
 
     res.set("Cache-Control", "no-store");

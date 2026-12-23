@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 // P2.1: หน้า /embed ถูกฝังใน iframe ของเว็บอื่น ส่ง cookie ข้ามโดเมนไม่ได้ (Safari บล็อก)
-// จึงขอ access token ของ OAuth องค์กรจากเว็บแม่ผ่าน postMessage:
+// จึงขอ token ที่เซิร์ฟเวอร์ของเว็บแม่เซ็นเอง (JWT HS256, ดู backend/src/auth/bearer.js) ผ่าน postMessage:
 //   iframe -> แม่  { type: "flipbook:ready" }          เมื่อโหลดเสร็จ
 //   iframe -> แม่  { type: "flipbook:token_expired" }  เมื่อ API ตอบ 401
 //   แม่ -> iframe  { type: "flipbook:token", token }
