@@ -40,6 +40,7 @@ import MonetizePanel from "./monetize/MonetizePanel";
 import { useBanners } from "./monetize/MonetizeSections";
 import SharePanel from "./share/SharePanel";
 import ThemePanel from "./theme/ThemePanel";
+import VisionPanel from "./vision/VisionPanel";
 
 // ตรงกับที่ backend รับ (routes/admin.js) และ worker (จำนวนหน้ารวมไม่เกิน 200)
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
@@ -255,6 +256,12 @@ export default function CreateFlip() {
     category: "",
   });
   const [design, setDesign] = useState(DEFAULT_DESIGN);
+  const [vision, setVision] = useState({
+    access: "open",
+    searchIndex: "approve_permission",
+  });
+  const setVisionField = (field, next) =>
+    setVision((prev) => ({ ...prev, [field]: next }));
   const queue = useUploadQueue();
   const banners = useBanners();
   const [merging, setMerging] = useState(false);
@@ -355,10 +362,15 @@ export default function CreateFlip() {
                   disabled={merging}
                 />
               ) : section === "share" ? (
-                // เอกสารยังไม่มี id จนกว่าจะเผยแพร่ ลิงก์จึงยังว่าง
                 <SharePanel />
               ) : section === "revenue" ? (
                 <MonetizePanel banners={banners} disabled={merging} />
+              ) : section === "visibility" ? (
+                <VisionPanel
+                  value={vision}
+                  onChange={setVisionField}
+                  disabled={merging}
+                />
               ) : (
                 <p className="text-sm text-muted-foreground">
                   ส่วนนี้ยังไม่พร้อมใช้งาน
