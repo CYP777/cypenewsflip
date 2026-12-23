@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { isFramed } from "@/lib/embed";
 
 export function Loading() {
   return <p className="p-6 text-center text-muted-foreground">กำลังโหลด…</p>;
@@ -6,6 +7,8 @@ export function Loading() {
 
 // ข้อความ error มาตรฐาน; 401 กำลังถูกส่งไปหน้า login อยู่แล้ว
 export function ErrorMessage({ error, notFound }) {
+  if (error.status === 401 && isFramed)
+    return <p className="p-6 text-center text-muted-foreground">กรุณาเข้าสู่ระบบเพื่ออ่านเอกสารนี้</p>;
   if (error.status === 401) return <p className="p-6 text-center text-muted-foreground">กำลังไปหน้าเข้าสู่ระบบ…</p>;
   if (error.status === 404 && notFound)
     return (

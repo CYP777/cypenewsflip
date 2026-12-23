@@ -2,7 +2,7 @@ import { Router } from "express";
 import { DEV_USER, isDevRequest } from "../auth/dev.js";
 import { client, getOidcConfig } from "../auth/oidc.js";
 import { cookieOptions, endSession, findSession, startSession } from "../auth/session.js";
-import { User } from "../models/index.js";
+import { upsertOAuthUser } from "../auth/user.js";
 
 const router = Router();
 const TX_COOKIE = "oauth_tx";
@@ -57,13 +57,7 @@ router.get("/callback", async (req, res, next) => {
     const claims = tokens.claims();
     if (!claims?.sub || !claims.email) return res.redirect(frontendUrl("/?login_error=missing_claims"));
 
-    const user = await User.findOneAndUpdate(
-      { oauthSub: claims.sub },
-      {
-        $set: { email: claims.email, firstName: claims.given_name, lastName: claims.family_name },
-      },
-      { upsert: true, returnDocument: "after", runValidators: true }
-    );
+    const user = await upsertOAuthUser(claims);
     if (user.status !== "active") return res.redirect(frontendUrl("/?login_error=account_inactive"));
 
     await startSession(req, res, user._id);

@@ -7,7 +7,8 @@ import { useFetch } from "@/hooks/use-fetch";
 import { issueLabel } from "@/lib/issue";
 
 // :id เป็น id ของเอกสาร หรือวันที่ (ลิงก์เดิมของหนังสือพิมพ์รายวัน)
-function Reader() {
+// embed: ใช้ใน /embed/:id ไม่มีหัวเรื่อง เต็มความสูงของ iframe
+function Reader({ embed = false }) {
   const { id } = useParams();
   const { data: issue, error } = useFetch(id, () => getIssuePages(id));
   const title = issue ? issueLabel(issue) : null;
@@ -20,8 +21,8 @@ function Reader() {
   if (!issue) return <Loading />;
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1">
-      <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">{title}</h1>
+    <main className={embed ? "flex h-dvh flex-col" : "flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1"}>
+      {embed ? <h1 className="sr-only">{title}</h1> : <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">{title}</h1>}
       <div className="min-h-0 flex-1">
         <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} />
       </div>

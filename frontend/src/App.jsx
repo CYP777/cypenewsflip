@@ -4,6 +4,7 @@ import AdminLayout from "./components/layouts/AdminLayout.jsx";
 import Archive from "./pages/user/Archive.jsx";
 import Latest from "./pages/user/Latest.jsx";
 import Reader from "./pages/user/Reader.jsx";
+import Embed from "./pages/user/Embed.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import CreateFlip from "./pages/admin/flipbook/CreateFlip.jsx";
 import Home from "./pages/admin/dashboard/Home.jsx";
@@ -21,6 +22,8 @@ export default function App() {
           <Route path="folder" element={<Folder />} />
         </Route>
         <Route path="admin/create" element={<CreateFlip />} />
+        {/* หน้าสำหรับฝังผ่าน iframe ในเว็บอื่น: มีแต่ Flipbook ไม่มี Navbar */}
+        <Route path="embed/:id" element={<Embed />} />
         <Route element={<AppLayout />}>
           <Route index element={<Latest />} />
           <Route path="issues/:id" element={<Reader />} />
