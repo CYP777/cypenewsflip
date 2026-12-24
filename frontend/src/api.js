@@ -58,8 +58,15 @@ export const updateIssue = (id, changes) => request(`/api/admin/issues/${id}`, {
 export const runIngest = () => request("/api/admin/ingest", { method: "POST", body: {} });
 export const reprocessIssue =(id) => request(`/api/admin/issues/${id}/reprocess`, { method: "POST", body: {} });
 // งานอัปโหลดของผู้ใช้คนนี้ทีละหน้า -> { items, total, page, limit }
-export const listUploads = (page = 1, limit = 10, { trash = false } = {}) =>
-  get(`/api/admin/uploads?${new URLSearchParams({ page, limit, ...(trash && { trash: 1 }) })}`);
+// folder: id ของโฟลเดอร์ | "root" (นอกโฟลเดอร์) | undefined (ทั้งหมด)
+export const listUploads = (page = 1, limit = 10, { trash = false, folder } = {}) =>
+  get(`/api/admin/uploads?${new URLSearchParams({ page, limit, ...(trash && { trash: 1 }), ...(folder && { folder }) })}`);
+export const moveUpload = (id, folderId) => request(`/api/admin/uploads/${id}`, { method: "PATCH", body: { folderId } });
+// โฟลเดอร์ของผู้ใช้คนนี้ -> [{ id, name, fileCount }]
+export const listFolders = () => get("/api/admin/folders");
+export const createFolder = (name) => request("/api/admin/folders", { method: "POST", body: { name } });
+export const renameFolder = (id, name) => request(`/api/admin/folders/${id}`, { method: "PATCH", body: { name } });
+export const deleteFolder = (id) => request(`/api/admin/folders/${id}`, { method: "DELETE", body: {} });
 // ฉบับที่แก้ไขล่าสุดทีละหน้า source: "drive" | "upload" | undefined (ทั้งหมด) -> { items, total, page, limit }
 export const listRecentIssues = (page = 1, limit = 10, { source } = {}) =>
   get(`/api/admin/recent?${new URLSearchParams({ page, limit, ...(source && { source }) })}`);
