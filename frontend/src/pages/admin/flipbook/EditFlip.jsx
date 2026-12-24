@@ -1,41 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import EditorSidebar from "@/components/admin/EditorSidebar";
-import { SECTIONS } from "@/components/admin/sections";
 import Flipbook from "@/components/Flipbook";
 import { Alert, AlertDescription } from "@/components/reui/alert";
 import { Loading } from "@/components/Status";
 import { Button } from "@/components/ui/button";
 import { getUpload, getUploadPageUrl, listUploads, updateUpload } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
-import { DEFAULT_TOOLBAR_POSITION } from "@/lib/flipbookTheme";
 import { editPath } from "@/lib/issue";
 import { cn } from "@/lib/utils";
-import BookInfoForm from "./BookInfoForm";
 import DeviceToggle from "./device/DeviceToggle";
 import { DEVICES } from "./device/devices";
-import SharePanel from "./share/SharePanel";
-import ThemePanel from "./theme/ThemePanel";
-
-// แสดงเฉพาะส่วนที่ backend เก็บค่าให้แล้ว ส่วนอื่นของหน้าสร้างยังบันทึกไม่ได้
-const EDITABLE = new Set(["info", "theme", "share"]);
-const EDIT_SECTIONS = SECTIONS.flatMap((s) => {
-  if (!s.children) return EDITABLE.has(s.id) ? [s] : [];
-  const children = s.children.filter((c) => EDITABLE.has(c.id));
-  return children.length ? [{ ...s, children }] : [];
-});
-const LABELS = Object.fromEntries(EDIT_SECTIONS.flatMap((s) => [s, ...(s.children ?? [])]).map((s) => [s.id, s.label]));
+import { toChanges, toForm, toolbarPositionOf } from "./editorForm";
+import EditorPanel from "./EditorPanel";
+import { useBanners } from "./monetize/MonetizeSections";
+import PanelToggle from "./PanelToggle";
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 
 const ERRORS = {
   invalid_title: "กรุณากรอกชื่อหนังสือ ไม่เกิน 200 ตัวอักษร",
-  upload_in_progress: "ไฟล์กำลังประมวลผลอยู่ รอให้เสร็จแล้วบันทึกอีกครั้ง",
   not_found: "ไม่พบไฟล์นี้แล้ว",
 };
 
-// URL เป็นชื่อไฟล์ (/admin/edit/<ชื่อ>) ซึ่งซ้ำกันได้ ตัวระบุจริงคือ id ใน location.state
-// เปิดจากลิงก์ตรงไม่มี state จึงต้องหา id จากชื่อก่อน
 export default function EditFlip() {
   const { name } = useParams();
   const { state } = useLocation();
@@ -48,7 +35,6 @@ function FindByName({ name }) {
 
   if (error) return <Message>โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่</Message>;
   if (!data) return <Loading />;
-  // ไม่มีชื่อนี้: อาจเป็นลิงก์แบบเดิมที่ใช้ id
   if (data.items.length === 0)
     return OBJECT_ID.test(name) ? <Navigate to={editPath({ id: name })} replace state={{ ...state, id: name }} /> : <Message>ไม่พบไฟล์นี้ หรือไฟล์ไม่ใช่ของคุณ</Message>;
   if (data.items.length === 1)
@@ -75,7 +61,35 @@ function LoadUpload({ id }) {
     return <Message>ไม่พบไฟล์นี้ หรือไฟล์ไม่ใช่ของคุณ</Message>;
   if (error) return <Message>โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่</Message>;
   if (!upload) return <Loading />;
-  return <Editor key={upload.id} upload={upload} />;
+  return <LiveEditor key={upload.id} initial={upload} />;
+}
+
+const POLL_INTERVAL = 5000;
+
+// ไฟล์ที่ยังประมวลผลไม่เสร็จ: ถามสถานะเป็นระยะ ตัวอย่างจะขึ้นเองเมื่อเสร็จ
+function LiveEditor({ initial }) {
+  const [upload, setUpload] = useState(initial);
+  const active = upload.status === "queued" || upload.status === "processing";
+
+  useEffect(() => {
+    if (!active) return;
+    let stopped = false;
+    let timer;
+    const poll = async () => {
+      const next = await getUpload(initial.id).catch(() => null); // ถามไม่สำเร็จ: ลองใหม่รอบหน้า
+      if (stopped) return;
+      // สถานะเดิมไม่ต้องอัปเดต (signed URL ใหม่ทุกครั้งจะทำให้ Flipbook สร้างใหม่ทั้งเล่ม)
+      if (next) setUpload((prev) => (prev.status === next.status ? prev : next));
+      timer = setTimeout(poll, POLL_INTERVAL);
+    };
+    timer = setTimeout(poll, POLL_INTERVAL);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [active, initial.id]);
+
+  return <Editor upload={upload} onProcessing={() => setUpload((prev) => ({ ...prev, status: "processing" }))} />;
 }
 
 function useBack() {
@@ -94,32 +108,20 @@ function Message({ children }) {
   );
 }
 
-const toForm = (u) => ({
-  title: u.issueTitle ?? "",
-  category: u.category ?? "",
-  toolbar_position_mobile: u.toolbarPosition?.mobile ?? DEFAULT_TOOLBAR_POSITION,
-  toolbar_position_desktop: u.toolbarPosition?.desktop ?? DEFAULT_TOOLBAR_POSITION,
-});
-
 const AUTOSAVE_DELAY = 1000;
 
 // ช่องที่แก้แล้วยังไม่ได้บันทึก (ชื่อว่างบันทึกไม่ได้ รอจนกรอก)
 const unsavedKeys = (form, saved) =>
   Object.keys(form).filter((k) => form[k] !== saved[k] && (k !== "title" || form.title.trim()));
 
-const toChanges = (form, keys) => ({
-  ...(keys.includes("title") && { issueTitle: form.title }),
-  ...(keys.includes("category") && { category: form.category }),
-  ...(keys.some((k) => k.startsWith("toolbar_position")) && {
-    settings: { toolbarPosition: { mobile: form.toolbar_position_mobile, desktop: form.toolbar_position_desktop } },
-  }),
-});
-
-function Editor({ upload }) {
+// onProcessing: backend แจ้งว่า worker เริ่มทำแล้ว (สถานะในหน้านี้ยังเก่า)
+function Editor({ upload, onProcessing }) {
   const navigate = useNavigate();
   const { state } = useLocation();
   const [device, setDevice] = useState("desktop");
   const [section, setSection] = useState("info");
+  const [panelOpen, setPanelOpen] = useState(true);
+  const banners = useBanners();
   const [saved, setSaved] = useState(() => toForm(upload));
   const [form, setForm] = useState(saved);
   const [busy, setBusy] = useState(false);
@@ -128,7 +130,7 @@ function Editor({ upload }) {
 
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }));
   const dirty = Object.keys(form).some((k) => form[k] !== saved[k]);
-  const toolbarPosition = { mobile: form.toolbar_position_mobile, desktop: form.toolbar_position_desktop };
+  const toolbarPosition = toolbarPositionOf(form);
 
   useEffect(() => {
     if (!dirty) return;
@@ -139,7 +141,9 @@ function Editor({ upload }) {
 
   const pending = unsavedKeys(form, saved);
   const titleMissing = form.title !== saved.title && !form.title.trim();
-  const shouldSave = pending.length > 0 && !busy && failedForm !== form;
+  // worker เขียนทับค่าตอนจบ backend จึงไม่รับการแก้ระหว่างประมวลผล: เก็บไว้ก่อนแล้วบันทึกเองเมื่อเสร็จ
+  const processing = upload.status === "processing";
+  const shouldSave = pending.length > 0 && !busy && !processing && failedForm !== form;
 
   const latest = useRef(null);
   const request = useRef(Promise.resolve());
@@ -156,6 +160,7 @@ function Editor({ upload }) {
       // ชื่อเปลี่ยน URL ต้องเปลี่ยนตาม (id เดิม จึงไม่โหลดหน้าใหม่)
       if (pending.includes("title")) navigate(editPath(res), { replace: true, state: { ...state, id: upload.id } });
     } catch (e) {
+      if (e.message === "upload_in_progress") return onProcessing();
       setFailedForm(form);
       setError(ERRORS[e.message] ?? "บันทึกไม่สำเร็จ กรุณาลองใหม่");
     } finally {
@@ -187,11 +192,11 @@ function Editor({ upload }) {
     };
   }, [upload.id]);
 
-  const status = titleMissing ? "กรุณากรอกชื่อหนังสือ" : error ? "" : dirty ? "กำลังบันทึก…" : "บันทึกแล้ว";
+  const status = titleMissing ? "กรุณากรอกชื่อหนังสือ" : error ? "" : dirty ? (processing ? "จะบันทึกเมื่อประมวลผลเสร็จ" : "กำลังบันทึก…") : "บันทึกแล้ว";
 
   return (
     <div className="flex h-dvh gap-5 bg-background p-4">
-      <EditorSidebar active={section} onSelect={setSection} sections={EDIT_SECTIONS} />
+      <EditorSidebar active={section} onSelect={setSection} />
 
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         <div className="relative flex items-center justify-center">
@@ -212,46 +217,48 @@ function Editor({ upload }) {
         )}
 
         <div className="flex min-h-0 flex-1 gap-5">
-          <section className="w-80 shrink-0 overflow-y-auto rounded-2xl border border-brand/40 p-6">
-            <h2 className="mb-5 text-xl font-medium">{LABELS[section]}</h2>
-            {section === "info" ? (
-              <BookInfoForm
-                form={form}
-                set={(key) => (e) => setField(key, e.target.value)}
-                setField={setField}
-                showDetails={false}
-                titleRequired
-              />
-            ) : section === "theme" ? (
-              <ThemePanel design={form} setDesignField={setField} />
-            ) : (
-              <SharePanel slug={upload.slug} />
-            )}
-          </section>
+          {panelOpen && (
+            <EditorPanel
+              section={section}
+              form={form}
+              setField={setField}
+              banners={banners}
+              slug={upload.slug}
+              titleRequired
+            />
+          )}
 
-          {/* ตัดขอบ: หน้าว่างคู่กับปกล้นออกจากกล่องของ Flipbook ไปทับแผงข้าง ๆ ได้ */}
-          <div className={cn("mx-auto min-w-0 flex-1 overflow-hidden", DEVICES.find((d) => d.id === device).width)}>
-            {upload.pages.length > 0 ? (
-              <Flipbook
-                key={device}
-                device={device}
-                issueId={upload.id}
-                issueDate={upload.issueDate}
-                pages={upload.pages}
-                viewer={upload.viewer}
-                toolbarPosition={toolbarPosition}
-                getPageUrl={getUploadPageUrl}
-              />
-            ) : (
-              <p className="grid h-full place-items-center rounded-2xl bg-muted p-6 text-center text-muted-foreground">
-                {upload.status === "failed"
-                  ? `ประมวลผลไม่สำเร็จ${upload.error ? `: ${upload.error}` : ""}`
-                  : "ไฟล์กำลังประมวลผล ตัวอย่างจะแสดงเมื่อเสร็จแล้ว"}
-              </p>
-            )}
+          <div className="relative min-w-0 flex-1">
+            <PanelToggle open={panelOpen} onToggle={() => setPanelOpen((o) => !o)} />
+            <div className={cn("mx-auto h-full overflow-hidden", DEVICES.find((d) => d.id === device).width)}>
+              {upload.pages.length === 0 && upload.status !== "failed" ? (
+                <PreviewMessage>ไฟล์กำลังประมวลผล ตัวอย่างจะแสดงเมื่อเสร็จแล้ว</PreviewMessage>
+              ) : upload.pages.length > 0 ? (
+                <Flipbook
+                  key={`${device}:${upload.version}`}
+                  device={device}
+                  issueId={upload.id}
+                  issueDate={upload.issueDate}
+                  pages={upload.pages}
+                  viewer={upload.viewer}
+                  toolbarPosition={toolbarPosition}
+                  design={form}
+                  shareUrl={upload.slug && `${location.origin}/issues/${upload.slug}`}
+                  getPageUrl={getUploadPageUrl}
+                />
+              ) : (
+                <PreviewMessage>ประมวลผลไม่สำเร็จ {upload.error ? `: ${upload.error}` : ""}</PreviewMessage>
+              )}
+            </div>
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+function PreviewMessage({ children }) {
+  return (
+    <p className="grid h-full place-items-center rounded-2xl bg-muted p-6 text-center text-muted-foreground">{children}</p>
   );
 }

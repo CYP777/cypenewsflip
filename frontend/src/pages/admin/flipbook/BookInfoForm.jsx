@@ -15,7 +15,7 @@ const CATEGORIES = ["หนังสือพิมพ์รายวัน", "�
 const fieldClass =
   "border-brand/25 focus-visible:border-brand focus-visible:ring-brand/20";
 
-export default function BookInfoForm({ form, set, setField, disabled, showDetails = true, titleRequired = false }) {
+export default function BookInfoForm({ form, set, setField, disabled, titleRequired = false }) {
   const categories = form.category && !CATEGORIES.includes(form.category) ? [form.category, ...CATEGORIES] : CATEGORIES;
   return (
     <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
@@ -24,7 +24,7 @@ export default function BookInfoForm({ form, set, setField, disabled, showDetail
           label="ชื่อหนังสือ"
           htmlFor="title"
           required={titleRequired}
-          hint={titleRequired ? undefined : "เว้นว่างได้ ระบบจะใช้ชื่อไฟล์แรก และแก้ทีหลังได้"}
+          hint={titleRequired ? undefined : ""}
         >
           <Input
             id="title"
@@ -35,32 +35,30 @@ export default function BookInfoForm({ form, set, setField, disabled, showDetail
             className={fieldClass}
           />
         </Field>
-        {showDetails && (
-          <>
-            <Field label="คำอธิบาย" htmlFor="description">
-              <textarea
-                id="description"
-                rows={4}
-                value={form.description}
-                onChange={set("description")}
-                placeholder="ใส่คำอธิบาย"
-                className={cn(
-                  "w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2",
-                  fieldClass,
-                )}
-              />
-            </Field>
-            <Field label="คำหลัก" htmlFor="keywords">
-              <Input
-                id="keywords"
-                value={form.keywords}
-                onChange={set("keywords")}
-                placeholder="คั่นด้วย ,"
-                className={fieldClass}
-              />
-            </Field>
-          </>
-        )}
+        <Field label="คำอธิบาย" htmlFor="description">
+          <textarea
+            id="description"
+            maxLength={2000}
+            rows={4}
+            value={form.description}
+            onChange={set("description")}
+            placeholder="ใส่คำอธิบาย"
+            className={cn(
+              "w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2",
+              fieldClass,
+            )}
+          />
+        </Field>
+        <Field label="คำหลัก" htmlFor="keywords">
+          <Input
+            id="keywords"
+            maxLength={500}
+            value={form.keywords}
+            onChange={set("keywords")}
+            placeholder="คั่นด้วย ,"
+            className={fieldClass}
+          />
+        </Field>
         <Field label="หมวดหมู่" htmlFor="category">
           <Select
             // value null = ยังไม่เลือก (แสดงเป็นข้อความ placeholder)

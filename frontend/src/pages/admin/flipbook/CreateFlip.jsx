@@ -5,8 +5,6 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  ChevronLeft,
-  ChevronRight,
   Cloud,
   Loader2,
   Menu,
@@ -14,24 +12,19 @@ import {
   Trash2,
 } from "lucide-react";
 import EditorSidebar from "@/components/admin/EditorSidebar";
-import { SECTIONS } from "@/components/admin/sections";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/reui/alert";
 import { FileType, getFileType } from "@/components/reui/file-type";
 import { mergeUpload, putFile, requestUploadUrl } from "@/api";
-import { currentMonth } from "@/lib/date";
+import { editPath } from "@/lib/issue";
 import { inspectPdf } from "@/lib/pdfInfo";
 import { cn } from "@/lib/utils";
-import BookInfoForm from "./BookInfoForm";
 import DeviceToggle from "./device/DeviceToggle";
 import { DEVICES } from "./device/devices";
-import DesignPanel from "./design/DesignPanel";
-import { DEFAULT_DESIGN } from "./design/sections";
-import MonetizePanel from "./monetize/MonetizePanel";
+import { DEFAULT_FORM, toChanges } from "./editorForm";
+import EditorPanel from "./EditorPanel";
 import { useBanners } from "./monetize/MonetizeSections";
-import SharePanel from "./share/SharePanel";
-import ThemePanel from "./theme/ThemePanel";
-import VisionPanel from "./vision/VisionPanel";
+import PanelToggle from "./PanelToggle";
 
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
 const MAX_FILES = 50;
@@ -221,32 +214,13 @@ export default function CreateFlip() {
   const [section, setSection] = useState("info");
   const [panelOpen, setPanelOpen] = useState(true);
   const [device, setDevice] = useState("mobile");
-  const [form, setForm] = useState({
-    title: "",
-    description: "",
-    keywords: "",
-    category: "",
-  });
-  const [design, setDesign] = useState(DEFAULT_DESIGN);
-  const [vision, setVision] = useState({
-    access: "open",
-    searchIndex: "approve_permission",
-  });
-  const setVisionField = (field, next) =>
-    setVision((prev) => ({ ...prev, [field]: next }));
+  const [form, setForm] = useState(DEFAULT_FORM);
   const queue = useUploadQueue();
   const banners = useBanners();
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState("");
 
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }));
-  const set = (key) => (e) => setField(key, e.target.value);
-  const setDesignField = (key, value) =>
-    setDesign((d) => ({ ...d, [key]: value }));
-  const sectionLabel =
-    SECTIONS.flatMap((s) => [s, ...(s.children ?? [])]).find(
-      (s) => s.id === section,
-    )?.label ?? "";
 
   const { items } = queue;
   const uploading = items.some(
@@ -280,16 +254,9 @@ export default function CreateFlip() {
     setMergeError("");
     setMerging(true);
     try {
-      await mergeUpload({
-        // ว่างได้: backend ใช้ชื่อไฟล์แรกเป็นชื่อหนังสือ และไม่ระบุหมวดหมู่
-        issueTitle: form.title,
-        category: form.category,
-        settings: {
-          toolbarPosition: {
-            mobile: design.toolbar_position_mobile,
-            desktop: design.toolbar_position_desktop,
-          },
-        },
+      const created = await mergeUpload({
+        // ชื่อว่างได้: backend ใช้ชื่อไฟล์แรกเป็นชื่อหนังสือ
+        ...toChanges(form),
         files: items.map((it) => ({
           key: it.key,
           name: it.file.name,
@@ -297,7 +264,8 @@ export default function CreateFlip() {
           type: it.type,
         })),
       });
-      navigate(`/admin?month=${currentMonth()}`);
+      // สร้างแล้ว: ไปแก้ต่อในหน้าแก้ไขซึ่งบันทึกอัตโนมัติ (replace กันย้อนกลับมารวมซ้ำ)
+      navigate(editPath(created), { replace: true, state: { id: created.id } });
     } catch (e) {
       setMergeError(errorText(e, "รวมไฟล์ไม่สำเร็จ กรุณาลองใหม่"));
     } finally {
@@ -314,58 +282,17 @@ export default function CreateFlip() {
 
         <div className="flex min-h-0 flex-1 gap-5">
           {panelOpen && (
-            <section className="w-80 shrink-0 overflow-y-auto rounded-2xl border border-brand/40 p-6">
-              <h1 className="mb-5 text-xl font-medium">{sectionLabel}</h1>
-              {section === "info" ? (
-                <BookInfoForm
-                  form={form}
-                  set={set}
-                  setField={setField}
-                  disabled={merging}
-                />
-              ) : section === "design" ? (
-                <DesignPanel
-                  design={design}
-                  setDesignField={setDesignField}
-                  disabled={merging}
-                />
-              ) : section === "theme" ? (
-                <ThemePanel
-                  design={design}
-                  setDesignField={setDesignField}
-                  disabled={merging}
-                />
-              ) : section === "share" ? (
-                <SharePanel />
-              ) : section === "revenue" ? (
-                <MonetizePanel banners={banners} disabled={merging} />
-              ) : section === "visibility" ? (
-                <VisionPanel
-                  value={vision}
-                  onChange={setVisionField}
-                  disabled={merging}
-                />
-              ) : (
-                <p className="text-sm text-muted-foreground text-center">
-                  ส่วนนี้ยังไม่พร้อมใช้งาน
-                </p>
-              )}
-            </section>
+            <EditorPanel
+              section={section}
+              form={form}
+              setField={setField}
+              banners={banners}
+              disabled={merging}
+            />
           )}
 
           <div className="relative min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => setPanelOpen((o) => !o)}
-              aria-label={panelOpen ? "ซ่อนแผงข้อมูล" : "แสดงแผงข้อมูล"}
-              className="absolute top-1/2 -left-5 z-10 flex h-10 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-brand/40 bg-brand-soft text-brand hover:bg-brand/10"
-            >
-              {panelOpen ? (
-                <ChevronLeft className="size-4" />
-              ) : (
-                <ChevronRight className="size-4" />
-              )}
-            </button>
+            <PanelToggle open={panelOpen} onToggle={() => setPanelOpen((o) => !o)} />
             <UploadArea
               queue={queue}
               totalPages={totalPages}

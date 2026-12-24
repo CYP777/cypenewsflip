@@ -47,14 +47,34 @@ const bangkokMidnight = (v) => {
 };
 // ตำแหน่งแถบเครื่องมือจากแผงธีม (ตรงกับ TOOLBAR_POSITIONS ใน frontend/src/lib/flipbookTheme.js)
 const TOOLBAR_POSITIONS = new Set(["bottom", "top", "left", "right"]);
-// settings จากหน้าสร้าง -> ค่า Flipbook เฉพาะฉบับ (settingsOverride) รับเฉพาะค่าที่หน้าอ่านใช้จริง
+// object ชั้นเดียวของค่าธรรมดา (boolean | number | string ที่ผ่าน validString) คืน null = ไม่ถูกต้อง
+const parseFlat = (obj, validString) => {
+  if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const entries = Object.entries(obj);
+  const valid = ([key, v]) =>
+    /^[a-z][a-z_]{0,39}$/i.test(key) &&
+    (typeof v === "boolean" || Number.isFinite(v) || (typeof v === "string" && validString(v, key)));
+  return entries.length <= 60 && entries.every(valid) ? Object.fromEntries(entries) : null;
+};
+// settings จากหน้าสร้าง/แก้ไข -> ค่า Flipbook เฉพาะฉบับ (settingsOverride) ที่หน้าอ่านใช้
+// { toolbarPosition?, design? } design = ค่าจากแผงออกแบบ ส่งมาครบทั้งชุด (*_color ต้องเป็น #rrggbb)
 // คืน undefined = ไม่ได้ส่งมา, null = ค่าไม่ถูกต้อง
 const parseSettings = (settings) => {
   if (settings === undefined || settings === null) return undefined;
-  const tp = settings?.toolbarPosition;
-  if (!tp || !TOOLBAR_POSITIONS.has(tp.mobile) || !TOOLBAR_POSITIONS.has(tp.desktop)) return null;
-  return { toolbarPosition: { mobile: tp.mobile, desktop: tp.desktop } };
+  const { toolbarPosition: tp, design } = settings;
+  const parsed = {};
+  if (tp !== undefined) {
+    if (!TOOLBAR_POSITIONS.has(tp?.mobile) || !TOOLBAR_POSITIONS.has(tp?.desktop)) return null;
+    parsed.toolbarPosition = { mobile: tp.mobile, desktop: tp.desktop };
+  }
+  if (design !== undefined) {
+    parsed.design = parseFlat(design, (v, key) => (key.endsWith("_color") ? /^#[0-9a-f]{6}$/i.test(v) : v.length <= 100));
+    if (!parsed.design) return null;
+  }
+  return Object.keys(parsed).length ? parsed : null;
 };
+// ค่าอื่น (คำอธิบาย คำหลัก การมองเห็น) ที่หน้าอ่านยังไม่ใช้ ส่งมาครบทั้งชุดเช่นกัน
+const parseEditor = (editor) => (editor === undefined ? undefined : parseFlat(editor, (v) => v.length <= 2000));
 
 // วันที่วันนี้ตามเวลาไทย (YYYY-MM-DD)
 const todayInBangkok = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
@@ -388,6 +408,8 @@ router.get("/uploads/:id", async (req, res, next) => {
     res.json({
       ...uploadSummary(upload),
       toolbarPosition: upload.settingsOverride?.toolbarPosition ?? null,
+      design: upload.settingsOverride?.design ?? null,
+      editor: upload.editor ?? null,
       slug: published ? issueSlug(issue) : null,
       viewer: req.member.label,
       pages: await Promise.all(
@@ -423,11 +445,13 @@ router.get("/uploads/:id/pages/:pageNo", async (req, res, next) => {
 });
 
 // PATCH /api/admin/uploads/:id  (ของตัวเองเท่านั้น) ส่งเฉพาะค่าที่ต้องการแก้
-// { folderId?: <id> | null, issueTitle?, category?, settings?: { toolbarPosition: { mobile, desktop } } }
+// { folderId?: <id> | null, issueTitle?, category?, settings?: { toolbarPosition?: { mobile, desktop }, design? }, editor? }
 router.patch("/uploads/:id", async (req, res, next) => {
   try {
     const { id } = req.params;
     const { folderId, issueTitle, category, settings } = req.body ?? {};
+    const editor = parseEditor(req.body?.editor);
+    if (editor === null) return res.status(400).json({ error: "invalid_editor" });
     if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "invalid_id" });
 
     // ค่าที่ต้องแก้ที่ฉบับด้วย (งานอัปโหลดเก็บไว้ให้ "ประมวลผลใหม่" ใช้ค่าล่าสุด)
@@ -441,17 +465,17 @@ router.patch("/uploads/:id", async (req, res, next) => {
     }
     const parsed = parseSettings(settings);
     if (parsed === null) return res.status(400).json({ error: "invalid_settings" });
-    if (parsed) content["settingsOverride.toolbarPosition"] = parsed.toolbarPosition;
+    for (const [key, value] of Object.entries(parsed ?? {})) content[`settingsOverride.${key}`] = value;
     const editing = Object.keys(content).length > 0;
 
-    if (folderId === undefined && !editing) return res.status(400).json({ error: "nothing_to_update" });
+    if (folderId === undefined && !editor && !editing) return res.status(400).json({ error: "nothing_to_update" });
     if (folderId !== undefined && folderId !== null) {
       if (!mongoose.isObjectIdOrHexString(folderId)) return res.status(400).json({ error: "invalid_folder" });
       if (!(await Folder.exists({ _id: folderId, createdBy: req.member.id })))
         return res.status(404).json({ error: "folder_not_found" });
     }
 
-    const set = { ...content, ...(folderId !== undefined && { folderId }) };
+    const set = { ...content, ...(folderId !== undefined && { folderId }), ...(editor && { editor }) };
     // worker อ่านค่าไปตั้งแต่เริ่มงาน (queued -> processing) และเขียนทับฉบับตอนจบ: แก้ระหว่างนั้นค่าจะหาย จึงให้รอก่อน
     // ยังรอคิวอยู่แก้ได้ worker จะได้ค่าล่าสุดไปใช้
     const before = await Upload.findOneAndUpdate(
@@ -465,13 +489,13 @@ router.patch("/uploads/:id", async (req, res, next) => {
     }
     if (editing) {
       await Issue.updateOne({ _id: before.issueId }, { $set: content });
-      const pick = (title, cat, toolbarPosition) => ({ issueTitle: title, category: cat, toolbarPosition });
-      const old = pick(before.issueTitle, before.category, before.settingsOverride?.toolbarPosition);
+      const { toolbarPosition, design } = before.settingsOverride ?? {};
+      const old = { issueTitle: before.issueTitle, category: before.category, toolbarPosition, design };
       await audit(req, "issue.edited", before.issueId, old, {
         ...old,
         ...(content.issueTitle && { issueTitle: content.issueTitle }),
         ...(content.category && { category: content.category }),
-        ...(parsed && { toolbarPosition: parsed.toolbarPosition }),
+        ...parsed,
       });
     }
     res.json(uploadSummary({ ...before, ...set }));
@@ -563,7 +587,7 @@ router.post("/upload-files", async (req, res, next) => {
 });
 
 // POST /api/admin/uploads  รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker สร้างเป็นเอกสารใหม่
-// { issueTitle, category, publishAt?, settings?: { toolbarPosition: { mobile, desktop } }, files: [{ key, name, size, type }] }
+// { issueTitle, category, publishAt?, settings?: { toolbarPosition?: { mobile, desktop }, design? }, editor?, files: [{ key, name, size, type }] }
 // วันที่ของเอกสาร = วันที่อัปโหลด (เวลาไทย)
 router.post("/uploads", async (req, res, next) => {
   try {
@@ -573,6 +597,8 @@ router.post("/uploads", async (req, res, next) => {
     const issueDate = todayInBangkok();
     const settingsOverride = parseSettings(req.body?.settings);
     if (settingsOverride === null) return res.status(400).json({ error: "invalid_settings" });
+    const editor = parseEditor(req.body?.editor);
+    if (editor === null) return res.status(400).json({ error: "invalid_editor" });
 
     let at = defaultPublishAt(issueDate);
     if (publishAt !== undefined && publishAt !== null && publishAt !== "") {
@@ -616,6 +642,7 @@ router.post("/uploads", async (req, res, next) => {
       issueTitle,
       category,
       settingsOverride,
+      editor,
       publishAt: at,
       files: [],
       status: "queued",

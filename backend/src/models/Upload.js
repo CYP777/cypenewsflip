@@ -11,6 +11,8 @@ const uploadSchema = new Schema(
     category: { type: String, trim: true, maxlength: 100 },
     publishAt: { type: Date, required: true },
     settingsOverride: { type: Schema.Types.Mixed, default: undefined }, // worker คัดลอกไปที่ Issue.settingsOverride
+    // ค่าอื่นจากหน้าสร้าง/แก้ไข (คำอธิบาย คำหลัก การมองเห็น) เก็บไว้ให้แก้ต่อ หน้าอ่านยังไม่ใช้
+    editor: { type: Schema.Types.Mixed, default: undefined },
     files: [
       new Schema(
         { key: { type: String, required: true }, name: String, size: Number, type: { type: String } },
