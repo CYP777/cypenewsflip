@@ -98,6 +98,9 @@ function StatusText({ status }) {
 
 const BookContext = createContext(null);
 
+// เลื่อนเล่มเมื่อกระโดดไปหน้าอื่น (ตอนพลิก เล่มเลื่อนตามกระดาษแทน ดู followFlip)
+const SHIFT_TRANSITION = "transform 300ms ease";
+
 // หน้าว่างคู่กับปก/หน้าท้ายในโหมดหน้าคู่ ให้ทุกคู่เป็นหน้าคู่ธรรมดา
 // (showCover ของ page-flip รองรับเฉพาะปกแข็ง: ปกอ่อนพลิกกลับแล้วหน้าเดิมค้างอยู่ใต้ปก)
 // ต้องทึบสีเดียวกับพื้นหลัง: ระหว่างพลิก ไลบรารีวาดหน้านี้ทับหน้าเดิมที่กำลังถูกเปิดออก ถ้าโปร่งใสจะเห็นหน้าเดิมทะลุ
@@ -295,13 +298,16 @@ export default function Flipbook({
   const pageW = Math.floor(Math.min(stage.w / spread, stage.h * ratio));
   const pageH = Math.floor(pageW / ratio);
   // หน้าคู่: หน้าปก (และหน้าท้ายถ้าเหลือหน้าเดียว) อยู่คู่กับหน้าว่าง เลื่อนเล่มไปครึ่งหน้าให้หน้านั้นอยู่กลางจอ
-  const lonePage =
-    layout !== "double" ? 0 : index === 0 ? -1 : index === pages.length - 1 && pages.length % 2 === 0 ? 1 : 0;
+  // คืนค่าเป็น % ของความกว้างเล่ม (ครึ่งหน้า = 25%)
+  const shiftAt = useCallback(
+    (i) => (layout !== "double" ? 0 : i === 0 ? -25 : i === pages.length - 1 && pages.length % 2 === 0 ? 25 : 0),
+    [layout, pages.length]
+  );
   const bookStyle = {
     width: pageW * spread,
     height: pageH,
-    transform: `translateX(${(lonePage * pageW) / 2}px)`,
-    transition: "transform 300ms ease",
+    transform: `translateX(${shiftAt(index)}%)`,
+    transition: SHIFT_TRANSITION,
   };
   const cache = useRef(new Map());
 
@@ -341,6 +347,40 @@ export default function Flipbook({
   const toPageIndex = useCallback(
     (bookIndex) => Math.min(pages.length - 1, Math.max(0, bookIndex - offset)),
     [pages.length, offset]
+  );
+
+  // เปิดปก/ปิดเล่ม: เลื่อนเล่มไปพร้อมกับกระดาษที่กำลังพลิก (ทั้งกดปุ่มและลากเอง) ไม่ใช่รอพลิกจบแล้วค่อยเลื่อน
+  // เขียน style ตรงทุกเฟรมจนพลิกจบ จึงไม่ต้อง render ใหม่ระหว่างพลิก
+  const followFrame = useRef(0);
+  const followFlip = useCallback(() => {
+    if (followFrame.current) return;
+    const tick = () => {
+      followFrame.current = 0;
+      const flip = bookRef.current?.pageFlip();
+      const box = bookBoxRef.current;
+      if (!flip || !box) return;
+      const bookIndex = flip.getCurrentPageIndex();
+      const from = shiftAt(toPageIndex(bookIndex));
+      const calc = flip.getFlipController().getCalculation();
+      if (!calc) {
+        box.style.transform = `translateX(${from}%)`;
+        box.style.transition = SHIFT_TRANSITION;
+        return;
+      }
+      const to = shiftAt(toPageIndex(bookIndex + (calc.getDirection() === 0 ? 2 : -2)));
+      const progress = Math.min(1, Math.max(0, calc.getFlippingProgress() / 100));
+      box.style.transition = "none";
+      box.style.transform = `translateX(${from + (to - from) * progress}%)`;
+      followFrame.current = requestAnimationFrame(tick);
+    };
+    followFrame.current = requestAnimationFrame(tick);
+  }, [shiftAt, toPageIndex]);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(followFrame.current);
+      followFrame.current = 0;
+    },
+    [followFlip]
   );
 
   const go = useCallback((delta) => {
@@ -538,6 +578,7 @@ export default function Flipbook({
                   verticalFold
                   flippingTime={700}
                   mobileScrollSupport={false}
+                  onChangeState={(e) => e.data !== "read" && followFlip()}
                   onFlip={(e) => setIndex(toPageIndex(e.data))}
                 >
                   {bookPages}
