@@ -132,6 +132,8 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
       watermark: req.member.wm ?? "hidden",
       // ตำแหน่งแถบเครื่องมือ { mobile, desktop } จากแผงธีม (null = ค่าเริ่มต้น)
       toolbarPosition: issue.settingsOverride?.toolbarPosition ?? null,
+      // ค่าจากแผงออกแบบ (null = ค่าเริ่มต้น)
+      design: issue.settingsOverride?.design ?? null,
       pages,
     });
   }

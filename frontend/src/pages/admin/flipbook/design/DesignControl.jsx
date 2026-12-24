@@ -41,8 +41,12 @@ export default function DesignControl({ item, value, onChange, disabled }) {
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        // ต้องมีข้อความเสมอ: ลบจนว่างจะกลับเป็นค่าเริ่มต้น
+        onBlur={() => !value.trim() && onChange(item.default)}
+        maxLength={item.maxLength}
+        placeholder={item.default}
         disabled={disabled}
-        className="w-40 shrink-0 border-brand/25 focus-visible:border-brand"
+        className="border-brand/25 focus-visible:border-brand"
       />
     );
   }

@@ -42,8 +42,9 @@ export const DEFAULT_SECTIONS = [
       {
         id: "loading_message",
         label: "ข้อความตอนโหลด",
-        type: "toggle",
-        default: true,
+        type: "text",
+        default: "กำลังโหลด…",
+        maxLength: 100,
       },
       {
         id: "message_font_size",
@@ -69,7 +70,7 @@ export const DEFAULT_SECTIONS = [
         id: "loading_duration",
         label: "ตั้งเวลาโหลด (วินาที)",
         type: "number",
-        default: 1,
+        default: 0,
         min: 0,
         max: 10,
       },

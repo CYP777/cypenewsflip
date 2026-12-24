@@ -37,8 +37,9 @@ export default function DesignSections({
       ) : (
         <Field
           key={item.id}
-          orientation="horizontal"
-          className="justify-between"
+          // ช่องข้อความ: ชื่ออยู่บรรทัดบน ช่องพิมพ์เต็มความกว้างอยู่บรรทัดล่าง
+          orientation={item.type === "text" ? "vertical" : "horizontal"}
+          className={item.type === "text" ? "gap-1.5" : "justify-between"}
         >
           <FieldLabel htmlFor={`design-${item.id}`} className="font-normal">
             {item.label}

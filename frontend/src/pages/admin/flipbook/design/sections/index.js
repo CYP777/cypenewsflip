@@ -10,7 +10,7 @@ export const TABS = [
 const leafItems = (items) =>
   items.flatMap((item) => (item.sub_menu ? leafItems(item.sub_menu) : [item]));
 
-// ค่าเริ่มต้นของแผงออกแบบ สร้างจากเมนูของทุกแท็บ + ค่าของแผงธีม (ใช้ใน CreateFlip.jsx)
+// ค่าเริ่มต้นของแผงออกแบบ สร้างจากเมนูของทุกแท็บ + ค่าของแผงธีม (ใช้ใน editorForm.js และ Flipbook.jsx)
 export const DEFAULT_DESIGN = {
   ...Object.fromEntries(
     leafItems(TABS.flatMap((t) => t.sections)).map((item) => [

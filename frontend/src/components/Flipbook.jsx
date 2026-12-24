@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import HTMLFlipBook from "react-pageflip";
-import { BookOpen, ChevronLeft, ChevronRight, File, GalleryHorizontal, Maximize, Minimize, ZoomIn, ZoomOut } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, File, GalleryHorizontal, Maximize, Minimize, Share2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ContextMenu, LoadingScreen, Notice } from "@/components/FlipbookOverlays";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { DEFAULT_TOOLBAR_POSITION, isVerticalToolbar } from "@/lib/flipbookTheme";
+import { DEFAULT_DESIGN } from "@/pages/admin/flipbook/design/sections";
 import { getPageImageUrl } from "@/api";
 
 // ระดับซูมเทียบกับขนาดพอดีจอ (1 = ไม่ซูม แสดงแบบพลิกหน้า)
@@ -110,7 +112,7 @@ function BlankPage({ ref }) {
 
 // หน้าหนึ่งของ flipbook: react-pageflip ส่ง ref มาและกำหนดขนาด div ให้เอง
 function BookPage({ page, index, ref }) {
-  const { fetchImage, current, watermark, total } = useContext(BookContext);
+  const { fetchImage, current, watermark, total, framed } = useContext(BookContext);
   const divRef = useRef(null);
   const canvasRef = useRef(null);
   const { status, img } = usePageImage(fetchImage, page.pageNo, "read", Math.abs(index - current) <= PRELOAD_RANGE);
@@ -145,6 +147,7 @@ function BookPage({ page, index, ref }) {
         draggable={false}
         className="block"
       />
+      {framed && <span className="pointer-events-none absolute inset-0 border border-black/50" aria-hidden="true" />}
       <StatusText status={status} />
     </div>
   );
@@ -152,7 +155,7 @@ function BookPage({ page, index, ref }) {
 
 // มุมมองซูม: แสดงหน้าเดียวด้วยภาพความละเอียดสูง เลื่อนดูได้
 function ZoomView({ page, scale: zoom }) {
-  const { fetchImage, watermark, total } = useContext(BookContext);
+  const { fetchImage, watermark, total, miniMap } = useContext(BookContext);
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const { status, img } = usePageImage(fetchImage, page.pageNo, "zoom", true);
@@ -172,15 +175,78 @@ function ZoomView({ page, scale: zoom }) {
   }, [img, page, watermark, zoom]);
 
   return (
-    <div ref={containerRef} className="absolute inset-0 flex overflow-auto bg-muted">
-      <canvas
-        ref={canvasRef}
-        role="img"
-        aria-label={`หน้า ${page.pageNo} จาก ${total} (ขยาย)`}
-        draggable={false}
-        className="m-auto shrink-0 shadow-md"
-      />
-      <StatusText status={status} />
+    <>
+      <div ref={containerRef} className="absolute inset-0 flex overflow-auto bg-muted">
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={`หน้า ${page.pageNo} จาก ${total} (ขยาย)`}
+          draggable={false}
+          className="m-auto shrink-0 shadow-md"
+        />
+        <StatusText status={status} />
+      </div>
+      {miniMap && img && <MiniMap img={img} page={page} zoom={zoom} containerRef={containerRef} />}
+    </>
+  );
+}
+
+const MINI_MAP_SIZE = 120; // ด้านยาว (px)
+
+// แผนที่ย่อตอนซูม: กรอบบอกส่วนที่เห็นอยู่ กดหรือลากเพื่อเลื่อน
+function MiniMap({ img, page, zoom, containerRef }) {
+  const canvasRef = useRef(null);
+  const [view, setView] = useState(null);
+  const scale = MINI_MAP_SIZE / Math.max(page.width, page.height);
+  const width = Math.round(page.width * scale);
+  const height = Math.round(page.height * scale);
+
+  useEffect(() => paint(canvasRef.current, img, width, height, null), [img, width, height]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    const update = () =>
+      setView({
+        left: el.scrollLeft / el.scrollWidth,
+        top: el.scrollTop / el.scrollHeight,
+        width: el.clientWidth / el.scrollWidth,
+        height: el.clientHeight / el.scrollHeight,
+      });
+    update();
+    el.addEventListener("scroll", update);
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    ro.observe(el.querySelector("canvas"));
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, [containerRef, zoom]);
+
+  const pan = (e) => {
+    if (e.buttons !== 1) return;
+    const box = canvasRef.current.getBoundingClientRect();
+    const el = containerRef.current;
+    el.scrollTo({
+      left: ((e.clientX - box.left) / box.width) * el.scrollWidth - el.clientWidth / 2,
+      top: ((e.clientY - box.top) / box.height) * el.scrollHeight - el.clientHeight / 2,
+    });
+  };
+
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute top-3 right-5 z-10 touch-none cursor-pointer overflow-hidden border bg-white shadow-md"
+      onPointerDown={pan}
+      onPointerMove={pan}
+    >
+      <canvas ref={canvasRef} className="block" />
+      {view && (
+        <span
+          className="absolute border-2 border-brand bg-brand/10"
+          style={Object.fromEntries(Object.entries(view).map(([k, v]) => [k, `${v * 100}%`]))}
+        />
+      )}
     </div>
   );
 }
@@ -219,7 +285,7 @@ function ThumbnailStrip({ pages, current, hidden, onSelect }) {
 }
 
 // กระโดดไปหน้าที่พิมพ์ (เลขหน้าเริ่มที่ 1)
-function PageJump({ current, total, onJump }) {
+function PageJump({ current, total, onJump, style }) {
   const [value, setValue] = useState("");
   const submit = (e) => {
     e.preventDefault();
@@ -239,7 +305,8 @@ function PageJump({ current, total, onJump }) {
         placeholder={String(current + 1)}
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        className="h-8 w-12 text-center sm:w-16"
+        className="h-8 w-12 text-center placeholder:text-current placeholder:opacity-60 sm:w-16"
+        style={style}
       />
       <span aria-hidden="true">/ {total}</span>
       <span className="sr-only" aria-live="polite">หน้า {current + 1} จาก {total}</span>
@@ -267,6 +334,46 @@ const defaultLayout = () => (window.matchMedia(SINGLE_QUERY).matches ? "single" 
 const DESKTOP_QUERY = "(min-width: 1024px)";
 const DEFAULT_TOOLBAR = { mobile: DEFAULT_TOOLBAR_POSITION, desktop: DEFAULT_TOOLBAR_POSITION };
 
+const TOOLBAR_IDLE_MS = 3000;
+
+// ซ่อนแถบเครื่องมือเมื่อไม่ได้ขยับ/แตะครู่หนึ่ง (enabled = false: แสดงตลอด)
+function useIdle(ref, enabled) {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const el = ref.current;
+    let timer;
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(timer);
+      timer = setTimeout(() => setIdle(true), TOOLBAR_IDLE_MS);
+    };
+    const events = ["pointermove", "pointerdown", "keydown", "focusin"];
+    timer = setTimeout(() => setIdle(true), TOOLBAR_IDLE_MS);
+    events.forEach((e) => el.addEventListener(e, wake));
+    return () => {
+      clearTimeout(timer);
+      events.forEach((e) => el.removeEventListener(e, wake));
+    };
+  }, [ref, enabled]);
+  return enabled && idle;
+}
+
+// หน้าที่ดูล่าสุดของแต่ละเล่ม (localStorage ใช้ไม่ได้ในบางเบราว์เซอร์เมื่อฝังข้ามโดเมน: ข้ามไป)
+const lastPageKey = (issueId) => `flipbook:last-page:${issueId}`;
+function readLastPage(issueId, total) {
+  try {
+    const i = Number(localStorage.getItem(lastPageKey(issueId)));
+    return Number.isInteger(i) && i > 0 && i < total ? i : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// ช่องกรอกและตัวเลือกใช้ปุ่มลูกศรเอง
+const OWN_ARROWS = "input, textarea, select, [contenteditable], [role=radio], [role=combobox], [role=listbox], [role=menu], [role=tab]";
+
+// design: ค่าจากแผงออกแบบ (ไม่มี = ค่าเริ่มต้น) shareUrl: ลิงก์ของปุ่มแชร์ (ไม่มี = ยังไม่เผยแพร่ ปุ่มกดไม่ได้)
 // toolbarPosition: { mobile, desktop } ตำแหน่งแถบเครื่องมือเทียบกับเล่ม (bottom | top | left | right)
 // แยกตามหน้าจอ เลือกจากแผงธีมในหน้าสร้าง
 // getPageUrl(issueId, pageNo, size): แหล่งภาพของหน้า ต้องเป็นฟังก์ชันเดิมทุก render (หน้าแก้ไขใช้ API ของ Admin)
@@ -278,13 +385,18 @@ export default function Flipbook({
   viewer,
   watermarkMode = "hidden",
   toolbarPosition: positions,
+  design: savedDesign,
+  shareUrl,
   getPageUrl = getPageImageUrl,
   device,
 }) {
   const wide = useMediaQuery(DESKTOP_QUERY);
   const desktop = device ? device === "desktop" : wide;
   const toolbarPosition = (positions ?? DEFAULT_TOOLBAR)[desktop ? "desktop" : "mobile"];
-  const [index, setIndex] = useState(0);
+  const design = { ...DEFAULT_DESIGN, ...savedDesign };
+  const screen = desktop ? "desktop" : "mobile";
+  const remember = design.keep_last_page && !device; // ตัวอย่างในหน้าแก้ไขเริ่มที่หน้าแรกเสมอ
+  const [index, setIndex] = useState(() => (remember ? readLastPage(issueId, pages.length) : 0));
   const [zoomLevel, setZoomLevel] = useState(0);
   const [layout, setLayout] = useState(() => (device ? (desktop ? "double" : "single") : defaultLayout()));
   const [showThumbs, setShowThumbs] = useState(false);
@@ -293,7 +405,38 @@ export default function Flipbook({
   const bookRef = useRef(null);
   const stageRef = useRef(null);
   const bookBoxRef = useRef(null);
-  const zoomed = zoomLevel > 0;
+  // ลดระดับซูมสูงสุดหรือปิดปุ่มซูมระหว่างที่ซูมอยู่ได้ (หน้าแก้ไข)
+  const zoomLevels = design.zoom_button ? ZOOM_LEVELS.filter((z) => z === 1 || z <= design.max_zoom) : [1];
+  const level = Math.min(zoomLevel, zoomLevels.length - 1);
+  const zoomed = level > 0;
+  const toolbarHidden = useIdle(rootRef, !design[`always_show_toolbar_${screen}`]);
+  const [menu, setMenu] = useState(null); // ตำแหน่งเมนูคลิกขวา
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const [notice, setNotice] = useState(null);
+
+  // ถึงหน้าแรก/หน้าสุดท้ายจากการพลิก (ไม่ใช่ตอนเปิดเล่ม)
+  const [shownIndex, setShownIndex] = useState(index);
+  if (index !== shownIndex) {
+    setShownIndex(index);
+    const text = index === 0 ? "หน้าแรก" : index === pages.length - 1 ? "หน้าสุดท้าย" : null;
+    setNotice(text && design.first_last_page_message ? { id: `page-${index}`, text } : null);
+  }
+
+  useEffect(() => {
+    if (!remember) return;
+    try {
+      localStorage.setItem(lastPageKey(issueId), String(index));
+    } catch {
+      // เก็บไม่ได้: เปิดครั้งหน้าเริ่มที่หน้าแรก
+    }
+  }, [remember, issueId, index]);
+
+  // หน้าแก้ไข: เปลี่ยนค่าการโหลดแล้วแสดงจอโหลดซ้ำให้เห็นผล
+  const loadingKey = ["loading_message", "message_font_size", "loading_animation", "background_color", "loading_duration"]
+    .map((k) => design[k])
+    .join();
+  const [firstLoadingKey] = useState(loadingKey);
+  const replaying = Boolean(device) && loadingKey !== firstLoadingKey;
 
   // ขนาดเล่มคำนวณเองจากพื้นที่จริงของกล่อง: ใหญ่ที่สุดที่ยังเห็นครบทั้งหน้า (หน้าคู่กว้าง 2 หน้า)
   // มุมกระดาษที่ม้วนตอนพลิกล้นออกนอกกล่องได้ (กล่องไม่ตัดขอบ) จึงไม่ต้องเผื่อที่ว่าง
@@ -336,8 +479,15 @@ export default function Flipbook({
     [viewer, issueDate, openedAt, watermarkMode]
   );
   const ctx = useMemo(
-    () => ({ fetchImage, current: index, watermark, total: pages.length }),
-    [fetchImage, index, watermark, pages.length]
+    () => ({
+      fetchImage,
+      current: index,
+      watermark,
+      total: pages.length,
+      framed: design.clear_frame,
+      miniMap: design.mini_map,
+    }),
+    [fetchImage, index, watermark, pages.length, design.clear_frame, design.mini_map]
   );
 
   // children ต้องคงเดิม ถ้าเปลี่ยน react-pageflip จะสร้างหน้าใหม่ทั้งเล่ม
@@ -445,7 +595,7 @@ export default function Flipbook({
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof Element && e.target.closest(OWN_ARROWS)) return;
       if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
       else if (e.key === "Escape") setZoomLevel(0);
@@ -454,9 +604,46 @@ export default function Flipbook({
     return () => window.removeEventListener("keydown", onKey);
   }, [go]);
 
+  const share = async () => {
+    try {
+      if (!desktop && navigator.share) return await navigator.share({ url: shareUrl });
+      await navigator.clipboard.writeText(shareUrl);
+      setNotice({ id: `share-${Date.now()}`, text: "คัดลอกลิงก์แล้ว" });
+    } catch (e) {
+      if (e?.name !== "AbortError") setNotice({ id: `share-${Date.now()}`, text: "แชร์ลิงก์ไม่สำเร็จ" });
+    }
+  };
+  const openMenu = (e) => {
+    e.preventDefault();
+    if (!design.right_click) return;
+    const box = rootRef.current.getBoundingClientRect();
+    setMenu({ x: e.clientX - box.left, y: e.clientY - box.top });
+  };
+  const buttonStyle = { backgroundColor: design.button_color, color: design.font_color };
+  const buttonProps = { variant: "outline", size: "icon", style: buttonStyle, className: "hover:opacity-80" };
+  const zoomControls = (
+    <>
+      <Button {...buttonProps} aria-label="ย่อ" disabled={!zoomed} onClick={() => setZoomLevel(level - 1)}>
+        <ZoomOut />
+      </Button>
+      <span className="text-center text-sm tabular-nums max-sm:sr-only sm:min-w-12" aria-live="polite">
+        {Math.round(zoomLevels[level] * 100)}%
+      </span>
+      <Button
+        {...buttonProps}
+        aria-label="ขยาย"
+        disabled={level === zoomLevels.length - 1}
+        onClick={() => setZoomLevel(level + 1)}
+      >
+        <ZoomIn />
+      </Button>
+    </>
+  );
+
   const first = pages[0];
   const vertical = isVerticalToolbar(toolbarPosition);
   const toolbarFirst = toolbarPosition === "top" || toolbarPosition === "left";
+  const showPageButtons = design[`back_next_page_${screen}`];
   const separator = (
     <span
       className={cn("hidden bg-border sm:block", vertical ? "my-1 h-px w-6" : "mx-1 h-6 w-px")}
@@ -468,54 +655,37 @@ export default function Flipbook({
       role="toolbar"
       aria-label="เครื่องมืออ่าน"
       aria-orientation={vertical ? "vertical" : "horizontal"}
+      style={{ backgroundColor: design.toolbar_color, color: design.font_color }}
       className={cn(
-        "relative z-20 flex items-center justify-center gap-1 bg-background sm:gap-2",
-        vertical ? "flex-col overflow-y-auto px-1 sm:px-0" : "flex-wrap pb-1 sm:pb-0"
+        "relative z-20 flex items-center justify-center gap-1 transition-opacity sm:gap-2",
+        vertical ? "flex-col overflow-y-auto px-1 sm:px-0" : "flex-wrap pb-1 sm:pb-0",
+        // ใช้แป้นพิมพ์เลื่อนมาที่ปุ่มแล้วต้องเห็น
+        toolbarHidden && "pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100"
       )}
     >
-      <Button variant="outline" size="icon" aria-label="หน้าก่อนหน้า" disabled={index === 0} onClick={() => go(-1)}>
-        <ChevronLeft />
-      </Button>
-      <PageJump current={index} total={pages.length} onJump={jumpTo} />
-      <Button
-        variant="outline"
-        size="icon"
-        aria-label="หน้าถัดไป"
-        disabled={index >= pages.length - 1}
-        onClick={() => go(1)}
-      >
-        <ChevronRight />
-      </Button>
+      {showPageButtons && (
+        <Button {...buttonProps} aria-label="หน้าก่อนหน้า" disabled={index === 0} onClick={() => go(-1)}>
+          <ChevronLeft />
+        </Button>
+      )}
+      <PageJump current={index} total={pages.length} onJump={jumpTo} style={buttonStyle} />
+      {showPageButtons && (
+        <Button {...buttonProps} aria-label="หน้าถัดไป" disabled={index >= pages.length - 1} onClick={() => go(1)}>
+          <ChevronRight />
+        </Button>
+      )}
 
       {separator}
 
-      <Button
-        variant="outline"
-        size="icon"
-        aria-label="ย่อ"
-        disabled={!zoomed}
-        onClick={() => setZoomLevel((z) => z - 1)}
-      >
-        <ZoomOut />
-      </Button>
-      <span className="text-center text-sm tabular-nums max-sm:sr-only sm:min-w-12" aria-live="polite">
-        {Math.round(ZOOM_LEVELS[zoomLevel] * 100)}%
-      </span>
-      <Button
-        variant="outline"
-        size="icon"
-        aria-label="ขยาย"
-        disabled={zoomLevel === ZOOM_LEVELS.length - 1}
-        onClick={() => setZoomLevel((z) => z + 1)}
-      >
-        <ZoomIn />
-      </Button>
-
-      {separator}
+      {zoomLevels.length > 1 && (
+        <>
+          {zoomControls}
+          {separator}
+        </>
+      )}
 
       <Button
-        variant="outline"
-        size="icon"
+        {...buttonProps}
         aria-label={layout === "single" ? "แสดงหน้าคู่" : "แสดงหน้าเดี่ยว"}
         onClick={() => {
           setZoomLevel(0);
@@ -524,19 +694,24 @@ export default function Flipbook({
       >
         {layout === "single" ? <BookOpen /> : <File />}
       </Button>
-      <Button
-        variant="outline"
-        size="icon"
-        aria-label="ภาพย่อทุกหน้า"
-        aria-pressed={showThumbs}
-        onClick={() => setShowThumbs((v) => !v)}
-      >
-        <GalleryHorizontal />
-      </Button>
-      {document.fullscreenEnabled && (
+      {design.thumbnails_button && (
         <Button
-          variant="outline"
-          size="icon"
+          {...buttonProps}
+          aria-label="ภาพย่อทุกหน้า"
+          aria-pressed={showThumbs}
+          onClick={() => setShowThumbs((v) => !v)}
+        >
+          <GalleryHorizontal />
+        </Button>
+      )}
+      {design.share_button && (
+        <Button {...buttonProps} aria-label="แชร์" disabled={!shareUrl} onClick={share}>
+          <Share2 />
+        </Button>
+      )}
+      {design.fullscreen_button && document.fullscreenEnabled && (
+        <Button
+          {...buttonProps}
           aria-label={fullscreen ? "ออกจากเต็มจอ" : "เต็มจอ"}
           aria-pressed={fullscreen}
           onClick={toggleFullscreen}
@@ -551,7 +726,7 @@ export default function Flipbook({
     <BookContext value={ctx}>
       <div
         ref={rootRef}
-        className={cn("flex h-full gap-1 bg-background sm:gap-2 sm:p-1", vertical ? "flex-row" : "flex-col")}
+        className={cn("relative flex h-full gap-1 bg-background sm:gap-2 sm:p-1", vertical ? "flex-row" : "flex-col")}
       >
         {toolbarFirst && toolbar}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 sm:gap-2">
@@ -561,7 +736,9 @@ export default function Flipbook({
               "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center bg-muted",
               zoomed && "overflow-hidden"
             )}
-            onContextMenu={(e) => e.preventDefault()}
+            // page-flip พลิกหน้าด้วยเมาส์ทุกปุ่ม: ส่งต่อให้เฉพาะปุ่มซ้าย
+            onMouseDownCapture={(e) => e.button !== 0 && e.stopPropagation()}
+            onContextMenu={openMenu}
           >
             <div ref={bookBoxRef} className="flex-none" style={bookStyle}>
               {pageW > 0 && (
@@ -591,12 +768,49 @@ export default function Flipbook({
                 </HTMLFlipBook>
               )}
             </div>
-            {zoomed && pages[index] && <ZoomView page={pages[index]} scale={ZOOM_LEVELS[zoomLevel]} />}
+            {zoomed && pages[index] && <ZoomView page={pages[index]} scale={zoomLevels[level]} />}
+            {zoomed && design.toolbar_zoom && (
+              <div
+                role="toolbar"
+                aria-label="เครื่องมือซูม"
+                className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-xl border p-1.5 shadow-md"
+                style={{ backgroundColor: design.toolbar_color, color: design.font_color }}
+              >
+                {zoomControls}
+                <Button {...buttonProps} aria-label="ออกจากการซูม" onClick={() => setZoomLevel(0)}>
+                  <X />
+                </Button>
+              </div>
+            )}
+            {notice && <Notice key={notice.id}>{notice.text}</Notice>}
           </div>
 
-          <ThumbnailStrip pages={pages} current={index} hidden={!showThumbs} onSelect={jumpTo} />
+          <ThumbnailStrip pages={pages} current={index} hidden={!showThumbs || !design.thumbnails_button} onSelect={jumpTo} />
         </div>
         {!toolbarFirst && toolbar}
+        {menu && (
+          <ContextMenu
+            {...menu}
+            onClose={closeMenu}
+            items={[
+              { label: "หน้าถัดไป", onClick: () => go(1), disabled: index >= pages.length - 1 },
+              { label: "หน้าก่อนหน้า", onClick: () => go(-1), disabled: index === 0 },
+              { label: "ไปหน้าแรก", onClick: () => jumpTo(0), disabled: index === 0 },
+              ...(zoomLevels.length > 1
+                ? [zoomed ? { label: "ออกจากการซูม", onClick: () => setZoomLevel(0) } : { label: "ขยาย", onClick: () => setZoomLevel(1) }]
+                : []),
+              ...(design.fullscreen_button && document.fullscreenEnabled
+                ? [{ label: fullscreen ? "ออกจากเต็มจอ" : "เต็มจอ", onClick: toggleFullscreen }]
+                : []),
+            ]}
+          />
+        )}
+        <LoadingScreen
+          key={loadingKey}
+          design={design}
+          load={() => fetchImage(pages[index].pageNo, "read")}
+          minSeconds={replaying ? Math.max(1.5, design.loading_duration) : design.loading_duration}
+        />
       </div>
     </BookContext>
   );
