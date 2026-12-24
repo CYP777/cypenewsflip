@@ -5,12 +5,13 @@ const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN;
 async function request(path, { method = "GET", body } = {}, retried = false) {
   const headers = DEV_TOKEN ? { "x-dev-token": DEV_TOKEN } : {};
   if (embedToken()) headers.Authorization = `Bearer ${embedToken()}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isFile = body instanceof Blob;
+  if (body !== undefined) headers["Content-Type"] = isFile ? body.type : "application/json";
   const res = await fetch(`${BASE}${path}`, {
     method,
     credentials: "include",
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || isFile ? body : JSON.stringify(body),
   });
   if (res.status === 401 && isFramed) {
     if (!retried && (await refreshToken())) return request(path, { method, body }, true);
@@ -38,6 +39,9 @@ export async function logout() {
 }
 
 export const getMe = () => get("/api/auth/me");
+export const updateMe = (profile) => request("/api/auth/me", { method: "PATCH", body: profile });
+export const updateMyAvatar = (blob) => request("/api/auth/me/avatar", { method: "PUT", body: blob });
+export const deleteMyAvatar = () => request("/api/auth/me/avatar", { method: "DELETE" });
 export const listIssues = (month, category) =>
   get(`/api/issues?${new URLSearchParams({ month, ...(category ? { category } : {}) })}`);
 export const listCategories = () => get("/api/issues/categories");
