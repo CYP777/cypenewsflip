@@ -1,4 +1,4 @@
-import { S3Client, CopyObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const client = new S3Client({
@@ -17,6 +17,15 @@ const Bucket = () => process.env.R2_BUCKET;
 // สร้าง Signed URL สำหรับเปิดไฟล์ใน R2 แบบมีวันหมดอายุ (หน่วย: วินาที)
 export function signGet(key, expiresIn = 300) {
   return getSignedUrl(client, new GetObjectCommand({ Bucket: Bucket(), Key: key }), { expiresIn });
+}
+
+// อัปไฟล์เล็กที่ผ่าน API มาแล้ว (เช่น รูปโปรไฟล์) ทับไฟล์เดิมที่ key เดียวกัน
+export async function putObject(key, body, contentType) {
+  await client.send(new PutObjectCommand({ Bucket: Bucket(), Key: key, Body: body, ContentType: contentType }));
+}
+
+export async function deleteObject(key) {
+  await client.send(new DeleteObjectCommand({ Bucket: Bucket(), Key: key }));
 }
 
 // Signed URL ให้เบราว์เซอร์ PUT ไฟล์ขึ้น R2 ตรง ๆ (ต้องส่ง Content-Type ตรงกับที่เซ็นไว้)
