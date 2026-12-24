@@ -220,6 +220,7 @@ function Editor({ upload }) {
                 set={(key) => (e) => setField(key, e.target.value)}
                 setField={setField}
                 showDetails={false}
+                titleRequired
               />
             ) : section === "theme" ? (
               <ThemePanel design={form} setDesignField={setField} />

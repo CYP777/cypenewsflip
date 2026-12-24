@@ -281,6 +281,9 @@ export default function CreateFlip() {
     setMerging(true);
     try {
       await mergeUpload({
+        // ว่างได้: backend ใช้ชื่อไฟล์แรกเป็นชื่อหนังสือ และไม่ระบุหมวดหมู่
+        issueTitle: form.title,
+        category: form.category,
         settings: {
           toolbarPosition: {
             mobile: design.toolbar_position_mobile,

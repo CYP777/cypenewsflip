@@ -15,12 +15,17 @@ const CATEGORIES = ["หนังสือพิมพ์รายวัน", "�
 const fieldClass =
   "border-brand/25 focus-visible:border-brand focus-visible:ring-brand/20";
 
-export default function BookInfoForm({ form, set, setField, disabled, showDetails = true }) {
+export default function BookInfoForm({ form, set, setField, disabled, showDetails = true, titleRequired = false }) {
   const categories = form.category && !CATEGORIES.includes(form.category) ? [form.category, ...CATEGORIES] : CATEGORIES;
   return (
     <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
       <fieldset disabled={disabled} className="contents">
-        <Field label="ชื่อหนังสือ" htmlFor="title" required>
+        <Field
+          label="ชื่อหนังสือ"
+          htmlFor="title"
+          required={titleRequired}
+          hint={titleRequired ? undefined : "เว้นว่างได้ ระบบจะใช้ชื่อไฟล์แรก และแก้ทีหลังได้"}
+        >
           <Input
             id="title"
             maxLength={200}
@@ -56,7 +61,7 @@ export default function BookInfoForm({ form, set, setField, disabled, showDetail
             </Field>
           </>
         )}
-        <Field label="หมวดหมู่" htmlFor="category" required>
+        <Field label="หมวดหมู่" htmlFor="category">
           <Select
             // value null = ยังไม่เลือก (แสดงเป็นข้อความ placeholder)
             items={[{ label: "เลือกหมวดหมู่", value: null }, ...categories.map((c) => ({ label: c, value: c }))]}
