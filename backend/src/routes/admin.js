@@ -1,10 +1,11 @@
 import { Router } from "express";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
-import { AuditLog, Issue, Job, Upload } from "../models/index.js";
+import { AuditLog, Folder, Issue, Job, Upload } from "../models/index.js";
 import { copyObject, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
+import foldersRouter from "./folders.js";
 import membersRouter from "./members.js";
 
 const router = Router();
@@ -55,6 +56,7 @@ router.use((req, res, next) => {
 });
 
 router.use("/members", membersRouter);
+router.use("/folders", foldersRouter);
 
 const audit = (req, action, issueId, before, after) =>
   AuditLog.create({
@@ -120,6 +122,7 @@ const uploadSummary = (u) => ({
   pageCount: u.pageCount ?? null,
   createdAt: u.createdAt,
   finishedAt: u.finishedAt ?? null,
+  folderId: u.folderId ?? null,
   deletedAt: u.deletedAt ?? null,
 });
 
@@ -287,15 +290,23 @@ router.post("/issues/:id/reprocess", async (req, res, next) => {
 
 // ---------- อัปโหลดจากหน้า Admin ----------
 
-// GET /api/admin/uploads?page=1&limit=10[&trash=1]  งานอัปโหลดของผู้ใช้คนนี้ ใหม่สุดก่อน
+// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root]  งานอัปโหลดของผู้ใช้คนนี้ ใหม่สุดก่อน
 // trash=1 = เฉพาะที่อยู่ในถังขยะ, ไม่ส่ง = เฉพาะที่ยังไม่ถูกลบ (เอกสารเก่าไม่มี deletedAt นับว่ายังไม่ถูกลบ)
+// folder=root = เฉพาะที่อยู่นอกโฟลเดอร์, ไม่ส่ง = ทุกโฟลเดอร์
 // -> { items, total, page, limit }
 router.get("/uploads", async (req, res, next) => {
   try {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const trash = req.query.trash === "1";
-    const filter = { createdBy: req.member.id, deletedAt: trash ? { $ne: null } : null };
+    const { folder } = req.query;
+    if (folder !== undefined && folder !== "root" && !mongoose.isObjectIdOrHexString(folder))
+      return res.status(400).json({ error: "invalid_folder" });
+    const filter = {
+      createdBy: req.member.id,
+      deletedAt: trash ? { $ne: null } : null,
+      ...(folder && { folderId: folder === "root" ? null : folder }),
+    };
     const [list, total] = await Promise.all([
       Upload.find(filter)
         .sort({ createdAt: -1, _id: -1 })
@@ -314,6 +325,29 @@ router.get("/uploads", async (req, res, next) => {
       })
     );
     res.json({ items, total, page, limit });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// PATCH /api/admin/uploads/:id  { folderId: <id> | null }  ย้ายไฟล์เข้า/ออกโฟลเดอร์ (ของตัวเองเท่านั้น)
+router.patch("/uploads/:id", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const folderId = req.body?.folderId;
+    const createdBy = req.member.id;
+    if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "invalid_id" });
+    if (folderId !== null) {
+      if (!mongoose.isObjectIdOrHexString(folderId)) return res.status(400).json({ error: "invalid_folder" });
+      if (!(await Folder.exists({ _id: folderId, createdBy }))) return res.status(404).json({ error: "folder_not_found" });
+    }
+    const upload = await Upload.findOneAndUpdate(
+      { _id: id, createdBy, deletedAt: null },
+      { $set: { folderId } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!upload) return res.status(404).json({ error: "not_found" });
+    res.json(uploadSummary(upload));
   } catch (e) {
     next(e);
   }

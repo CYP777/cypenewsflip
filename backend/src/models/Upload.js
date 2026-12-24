@@ -29,6 +29,7 @@ const uploadSchema = new Schema(
     submittedAt: Date,
     startedAt: Date,
     finishedAt: Date,
+    folderId: { type: Schema.Types.ObjectId, ref: "Folder", default: null }, // null = อยู่นอกโฟลเดอร์
     deletedAt: { type: Date, default: null }, // ไม่ใช่ null = อยู่ในถังขยะ
   },
   { timestamps: true, collection: "uploads" }
