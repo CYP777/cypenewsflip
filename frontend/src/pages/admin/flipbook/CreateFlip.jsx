@@ -88,6 +88,7 @@ const ERRORS = {
   too_many_files: `รวมได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`,
   invalid_file: "มีไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF และรูปภาพ JPG, PNG, WebP)",
   invalid_publish_at: "เวลาเผยแพร่ไม่ถูกต้อง",
+  invalid_settings: "ตำแหน่งแถบเครื่องมือไม่ถูกต้อง",
   file_missing: "มีไฟล์ที่ยังขึ้นที่เก็บไม่ครบ ลองลบแล้วอัปโหลดไฟล์นั้นใหม่",
   put_failed: "อัปโหลดไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่",
   forbidden: "บัญชีนี้ไม่มีสิทธิ์อัปโหลด",
@@ -307,6 +308,12 @@ export default function CreateFlip() {
     setMerging(true);
     try {
       await mergeUpload({
+        settings: {
+          toolbarPosition: {
+            mobile: design.toolbar_position_mobile,
+            desktop: design.toolbar_position_desktop,
+          },
+        },
         files: items.map((it) => ({
           key: it.key,
           name: it.file.name,

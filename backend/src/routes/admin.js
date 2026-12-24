@@ -357,6 +357,8 @@ router.post("/uploads", async (req, res, next) => {
     // หมวดหมู่ยังไม่บังคับ (ไม่ส่งมา = worker ใช้รหัส "doc")
     const category = typeof req.body?.category === "string" ? req.body.category.trim().slice(0, 100) || undefined : undefined;
     const issueDate = todayInBangkok();
+    const settingsOverride = parseSettings(req.body?.settings);
+    if (settingsOverride === null) return res.status(400).json({ error: "invalid_settings" });
 
     let at = defaultPublishAt(issueDate);
     if (publishAt !== undefined && publishAt !== null && publishAt !== "") {
@@ -399,6 +401,7 @@ router.post("/uploads", async (req, res, next) => {
       issueDate,
       issueTitle,
       category,
+      settingsOverride,
       publishAt: at,
       files: [],
       status: "queued",
