@@ -8,7 +8,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
-import { CameraIcon, HouseIcon, ImageUpIcon, Loader2, MailIcon, Save, Trash2Icon, UserIcon } from "lucide-react";
+import { CameraIcon, HouseIcon, ImageUpIcon, Loader2, MailIcon, Save, SmartphoneIcon, Trash2Icon, UserIcon } from "lucide-react";
 import { deleteMyAvatar, getMe, updateMe, updateMyAvatar } from "@/api";
 import bannerUrl from "@/assets/profile-banner.svg";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSet } from "@/components/ui/field";
@@ -16,13 +16,21 @@ import { Input } from "@/components/ui/input";
 import { TabBar } from "@/components/admin/TabBar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 const TABS = [
   { id: "basic_info", label: "ข้อมูลทั่วไป" },
-  { id: "2fa", label: "การยืนยันตัวตน 2 ปัจจัย" },
+  { id: "2fa", label: "การยืนยันตัวตน 2 ขั้นตอน" },
 ]
 
-const ROLE_LABELS = { reader: "ผู้อ่าน", editor: "บรรณาธิการ", admin: "ผู้ดูแลระบบ" };
+const TWO_FA_OPTIONS = [
+  { id: "email_auth", icon: MailIcon, label: "การยืนยันตัวตน 2 ขั้นตอนด้วย Email", description: "รับรหัสยืนยันแบบใช้ครั้งเดียว (OTP) ผ่านทางอีเมลของคุณทุกครั้งที่คุณเข้าสู่ระบบ", status: "pending" },
+  { id: "auth_app", icon: SmartphoneIcon, label: "การยืนยันตัวตน 2 ขั้นตอนด้วย App", description: "ใช้แอป Authenticator เช่น Google Authenticator หรือ Authy เพื่อสร้างรหัสยืนยันตัวตน", status: "pending" },
+]
+
+const TWO_FA_STATUS_LABELS = { pending: "เร็ว ๆ นี้" };
+
+const ROLE_LABELS = { editor: "บรรณาธิการ", admin: "ผู้ดูแลระบบ" };
 const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const AVATAR_SIZE = 512;
@@ -269,8 +277,23 @@ function BasicInfoSection() {
 
 function TwoFactorSection() {
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-lg font-medium">การยืนยันตัวตน 2 ปัจจัย</h2>
+    <section className="grid gap-4 md:grid-cols-2">
+      {TWO_FA_OPTIONS.map(({ id, icon: Icon, label, description, status }) => (
+        <Card key={id} className="glass rounded-2xl bg-white/30 ring-0 dark:bg-white/5 [--card-spacing:--spacing(6)]">
+          <CardHeader className="gap-2">
+            <span className="mb-2 flex size-10 items-center justify-center rounded-full bg-brand/10 text-brand">
+              <Icon className="size-5" aria-hidden="true" />
+            </span>
+            <CardAction className="row-span-1 rounded-full bg-muted px-3 py-0.5 text-xs font-medium text-muted-foreground">
+              {TWO_FA_STATUS_LABELS[status]}
+            </CardAction>
+            <CardTitle className="col-span-full">
+              <h2>{label}</h2>
+            </CardTitle>
+            <CardDescription className="col-span-full">{description}</CardDescription>
+          </CardHeader>
+        </Card>
+      ))}
     </section>
   );
 }
