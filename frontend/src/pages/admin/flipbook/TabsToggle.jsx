@@ -9,7 +9,7 @@ export default function TabsToggle({ tabs, value, onChange, label, idPrefix }) {
     <div
       role="tablist"
       aria-label={label}
-      className="relative flex rounded-2xl border border-white/60 bg-white/30 p-1 shadow-[inset_0_1px_0_rgb(255_255_255/70%),0_6px_20px_-8px_rgb(0_0_0/18%)] backdrop-blur-xl backdrop-saturate-150 dark:border-white/10 dark:bg-white/5"
+      className="glass relative flex rounded-2xl p-1"
     >
       <div
         aria-hidden="true"
