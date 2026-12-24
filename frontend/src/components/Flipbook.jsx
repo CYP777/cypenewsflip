@@ -269,6 +269,8 @@ const DEFAULT_TOOLBAR = { mobile: DEFAULT_TOOLBAR_POSITION, desktop: DEFAULT_TOO
 
 // toolbarPosition: { mobile, desktop } ตำแหน่งแถบเครื่องมือเทียบกับเล่ม (bottom | top | left | right)
 // แยกตามหน้าจอ เลือกจากแผงธีมในหน้าสร้าง
+// getPageUrl(issueId, pageNo, size): แหล่งภาพของหน้า ต้องเป็นฟังก์ชันเดิมทุก render (หน้าแก้ไขใช้ API ของ Admin)
+// device ("mobile" | "tablet" | "desktop"): จำลองหน้าจอในหน้าแก้ไข ไม่ส่ง = ตามหน้าจอจริง (เปลี่ยนค่าต้องเปลี่ยน key ด้วย)
 export default function Flipbook({
   issueId,
   issueDate,
@@ -276,12 +278,15 @@ export default function Flipbook({
   viewer,
   watermarkMode = "hidden",
   toolbarPosition: positions,
+  getPageUrl = getPageImageUrl,
+  device,
 }) {
-  const desktop = useMediaQuery(DESKTOP_QUERY);
+  const wide = useMediaQuery(DESKTOP_QUERY);
+  const desktop = device ? device === "desktop" : wide;
   const toolbarPosition = (positions ?? DEFAULT_TOOLBAR)[desktop ? "desktop" : "mobile"];
   const [index, setIndex] = useState(0);
   const [zoomLevel, setZoomLevel] = useState(0);
-  const [layout, setLayout] = useState(defaultLayout);
+  const [layout, setLayout] = useState(() => (device ? (desktop ? "double" : "single") : defaultLayout()));
   const [showThumbs, setShowThumbs] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const rootRef = useRef(null);
@@ -315,13 +320,13 @@ export default function Flipbook({
     (pageNo, size) => {
       const key = `${pageNo}:${size}`;
       if (!cache.current.has(key)) {
-        const p = getPageImageUrl(issueId, pageNo, size).then(loadImage);
+        const p = getPageUrl(issueId, pageNo, size).then(loadImage);
         p.catch(() => cache.current.delete(key));
         cache.current.set(key, p);
       }
       return cache.current.get(key);
     },
-    [issueId]
+    [issueId, getPageUrl]
   );
 
   // เวลาที่เปิดอ่าน ใส่ในลายน้ำไว้สืบย้อน
@@ -428,6 +433,7 @@ export default function Flipbook({
   }, []);
 
   useEffect(() => {
+    if (device) return;
     const mql = window.matchMedia(SINGLE_QUERY);
     const onChange = (e) => {
       setZoomLevel(0);
@@ -435,7 +441,7 @@ export default function Flipbook({
     };
     mql.addEventListener("change", onChange);
     return () => mql.removeEventListener("change", onChange);
-  }, []);
+  }, [device]);
 
   useEffect(() => {
     const onKey = (e) => {

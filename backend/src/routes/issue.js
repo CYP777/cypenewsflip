@@ -32,7 +32,7 @@ const issueKey = (id) =>
         ? { _id: id }
         : null;
 // ส่วนท้ายของ URL หลักของเอกสาร (เอกสารเก่าที่ยังไม่มี code ใช้ id)
-const issueSlug = (it) => (it.daily ? it.issueDate : (it.code ?? String(it._id)));
+export const issueSlug = (it) => (it.daily ? it.issueDate : (it.code ?? String(it._id)));
 const SLUG_FIELDS = { issueDate: 1, daily: 1, code: 1 };
 // token ของหน้า embed อ่านได้เฉพาะเอกสารที่เว็บแม่ระบุ (doc = slug หรือ id)
 const allowedFor = (member, issue) =>

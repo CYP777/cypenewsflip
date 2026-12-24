@@ -8,32 +8,23 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
-  Laptop,
   Loader2,
   Menu,
   RotateCw,
-  Smartphone,
-  Tablet,
   Trash2,
 } from "lucide-react";
 import EditorSidebar from "@/components/admin/EditorSidebar";
 import { SECTIONS } from "@/components/admin/sections";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/reui/alert";
 import { FileType, getFileType } from "@/components/reui/file-type";
 import { mergeUpload, putFile, requestUploadUrl } from "@/api";
 import { currentMonth } from "@/lib/date";
 import { inspectPdf } from "@/lib/pdfInfo";
 import { cn } from "@/lib/utils";
+import BookInfoForm from "./BookInfoForm";
+import DeviceToggle from "./device/DeviceToggle";
+import { DEVICES } from "./device/devices";
 import DesignPanel from "./design/DesignPanel";
 import { DEFAULT_DESIGN } from "./design/sections";
 import MonetizePanel from "./monetize/MonetizePanel";
@@ -42,7 +33,6 @@ import SharePanel from "./share/SharePanel";
 import ThemePanel from "./theme/ThemePanel";
 import VisionPanel from "./vision/VisionPanel";
 
-// ตรงกับที่ backend รับ (routes/admin.js) และ worker (จำนวนหน้ารวมไม่เกิน 200)
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
 const MAX_FILES = 50;
 const MAX_PAGES = 200;
@@ -63,23 +53,6 @@ const collator = new Intl.Collator("th", {
   sensitivity: "base",
 });
 const byName = (a, b) => collator.compare(a.file.name, b.file.name);
-
-// TODO: ดึงหมวดหมู่จาก backend เมื่อมี API
-const CATEGORIES = ["หนังสือพิมพ์รายวัน", "นิตยสาร", "ฉบับพิเศษ"];
-// value null = ยังไม่เลือก (แสดงเป็นข้อความ placeholder)
-const CATEGORY_ITEMS = [
-  { label: "เลือกหมวดหมู่", value: null },
-  ...CATEGORIES.map((c) => ({ label: c, value: c })),
-];
-
-const DEVICES = [
-  { id: "mobile", label: "มือถือ", icon: Smartphone, width: "max-w-sm" },
-  { id: "tablet", label: "แท็บเล็ต", icon: Tablet, width: "max-w-2xl" },
-  { id: "desktop", label: "คอมพิวเตอร์", icon: Laptop, width: "max-w-none" },
-];
-
-const fieldClass =
-  "border-brand/25 focus-visible:border-brand focus-visible:ring-brand/20";
 
 const formatSize = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)}MB`;
 
@@ -406,109 +379,6 @@ export default function CreateFlip() {
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-function DeviceToggle({ value, onChange }) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label="ขนาดหน้าจอตัวอย่าง"
-      className="mx-auto flex gap-1 rounded-xl border border-brand-soft bg-background p-1 shadow-sm"
-    >
-      {DEVICES.map(({ id, label, icon: Icon }) => (
-        <button
-          key={id}
-          type="button"
-          role="radio"
-          aria-checked={value === id}
-          aria-label={label}
-          title={label}
-          onClick={() => onChange(id)}
-          className={cn(
-            "rounded-sm p-2 transition-colors hover:bg-muted",
-            value === id && "bg-brand-soft text-brand hover:bg-brand-soft",
-          )}
-        >
-          <Icon className="size-5" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function BookInfoForm({ form, set, setField, disabled }) {
-  return (
-    <form className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
-      <fieldset disabled={disabled} className="contents">
-        <Field label="ชื่อหนังสือ" htmlFor="title" required>
-          <Input
-            id="title"
-            maxLength={200}
-            value={form.title}
-            onChange={set("title")}
-            placeholder="เช่น หนังสือพิมพ์ฉบับวันที่ 1 ม.ค. 2570"
-            className={fieldClass}
-          />
-        </Field>
-        <Field label="คำอธิบาย" htmlFor="description">
-          <textarea
-            id="description"
-            rows={4}
-            value={form.description}
-            onChange={set("description")}
-            placeholder="ใส่คำอธิบาย"
-            className={cn(
-              "w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2",
-              fieldClass,
-            )}
-          />
-        </Field>
-        <Field label="คำหลัก" htmlFor="keywords">
-          <Input
-            id="keywords"
-            value={form.keywords}
-            onChange={set("keywords")}
-            placeholder="คั่นด้วย ,"
-            className={fieldClass}
-          />
-        </Field>
-        <Field label="หมวดหมู่" htmlFor="category" required>
-          <Select
-            items={CATEGORY_ITEMS}
-            value={form.category || null}
-            onValueChange={(v) => setField("category", v ?? "")}
-            disabled={disabled}
-          >
-            <SelectTrigger id="category" className={cn("w-full", fieldClass)}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {CATEGORIES.map((c) => (
-                  <SelectItem key={c} value={c}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      </fieldset>
-    </form>
-  );
-}
-
-function Field({ label, htmlFor, hint, required, children }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-sm font-medium">
-        {label}
-        {required && <span className="text-destructive"> *</span>}
-      </label>
-      {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

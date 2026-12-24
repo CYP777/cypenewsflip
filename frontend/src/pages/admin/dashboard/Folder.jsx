@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { ArrowDownToLine, ArrowUpDown, Bolt, ChartPie, ChevronLeft, EllipsisVertical, FileText, Folder as FolderIcon, FolderOutput, FolderPlus, Funnel, LayoutGrid, List, Pencil, RefreshCw, RotateCcw, SearchIcon, Share2, Trash2, UnlockIcon } from "lucide-react";
 import { createFolder, deleteFolder, listFolders, listUploads, moveUpload, renameFolder } from "@/api";
 import { TabBar } from "@/components/admin/TabBar";
@@ -9,7 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ACCESS_OPTIONS } from "@/lib/access";
-import { issueLabel } from "@/lib/issue";
+import { editPath, issueLabel } from "@/lib/issue";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -29,6 +29,22 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { ListPagination } from "@/components/admin/ListPagination";
 
 const PAGE_SIZE = 10;
+
+function EditLink({ upload, ...props }) {
+  const { pathname, search } = useLocation();
+  return <Link to={editPath(upload)} state={{ id: upload.id, from: pathname + search }} {...props} />;
+}
+
+function CardLink({ upload }) {
+  return (
+    <EditLink
+      upload={upload}
+      className="outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-brand/50 focus-visible:after:ring-inset"
+    >
+      {issueLabel(upload)}
+    </EditLink>
+  );
+}
 
 const formatDateTime = (iso) =>
   new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -559,7 +575,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
           className={`grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 ${loading ? "opacity-60" : ""}`}
         >
           {data.items.map((u) => (
-            <Card key={u.id} className="gap-3 px-3 py-3 has-[>img:first-child]:pt-3 *:[img:first-child]:rounded-sm">
+            <Card key={u.id} className="relative gap-3 px-3 py-3 has-[>img:first-child]:pt-3 *:[img:first-child]:rounded-sm transition-colors hover:bg-brand/5">
               {u.coverThumbUrl ? (
                 <img
                   src={u.coverThumbUrl}
@@ -574,13 +590,13 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
               )}
               <div className="flex items-start gap-1">
                 <div className="min-w-0 flex-1">
-                  <CardTitle className="truncate" title={issueLabel(u)}>{issueLabel(u)}</CardTitle>
+                  <CardTitle className="truncate" title={issueLabel(u)}><CardLink upload={u} /></CardTitle>
                   <CardDescription>{formatDateTime(u.createdAt)}</CardDescription>
                   {u.status === "failed" && u.error && (
                     <CardDescription className="line-clamp-2 text-destructive" title={u.error}>{u.error}</CardDescription>
                   )}
                 </div>
-                <div>
+                <div className="relative z-10">
                   <MoveMenu upload={u} folders={folders} disabled={moving} onMove={move} />
                 </div>
               </div>
@@ -590,7 +606,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
       ) : (
         <div aria-busy={loading} className={`flex flex-col gap-2 ${loading ? "opacity-60" : ""}`}>
           {data.items.map((u) => (
-            <Card key={u.id} className="flex-row items-center gap-4 px-4">
+            <Card key={u.id} className={`relative flex-row items-center gap-4 px-4 ${trash ? "" : "transition-colors hover:bg-brand/5"}`}>
               {u.coverThumbUrl ? (
                 <img
                   src={u.coverThumbUrl}
@@ -604,7 +620,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                 </div>
               )}
               <CardHeader className="min-w-0 flex-1 px-0">
-                <CardTitle className="truncate">{issueLabel(u)}</CardTitle>
+                <CardTitle className="truncate">{trash ? issueLabel(u) : <CardLink upload={u} />}</CardTitle>
                 <CardDescription>สร้างเมื่อ {formatDateTime(u.createdAt)}</CardDescription>
                 <Badge className="bg-brand/30 text-brand">
                   <UnlockIcon />
@@ -615,8 +631,8 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                 )}
               </CardHeader>
               <CardContent className="flex items-center">
-                {!trash && <CardAction className="flex items-center">
-                  <Button variant="ghost"><Bolt />ปรับแต่ง</Button>
+                {!trash && <CardAction className="relative z-10 flex items-center">
+                  <Button variant="ghost" nativeButton={false} render={<EditLink upload={u} />}><Bolt />ปรับแต่ง</Button>
                   <Button variant="ghost"><Pencil />แก้ไขหน้า</Button>
                   <Button variant="ghost"><ArrowDownToLine />ดาวน์โหลด</Button>
                   <Button variant="ghost"><Share2 />แชร์</Button>

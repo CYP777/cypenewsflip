@@ -60,8 +60,9 @@ export const reprocessIssue =(id) => request(`/api/admin/issues/${id}/reprocess`
 // งานอัปโหลดของผู้ใช้คนนี้ทีละหน้า -> { items, total, page, limit }
 // folder: id ของโฟลเดอร์ | "root" (นอกโฟลเดอร์) | undefined (ทั้งหมด)
 // sort: "newest" | "oldest" | "name" | "name-desc"
+// title: ชื่อตรงทั้งชื่อ
 // publish: "published" | "scheduled" | "unpublished" | "not_ready", createdFrom: "YYYY-MM-DD" (ว่าง = ไม่กรอง)
-export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort, publish, createdFrom } = {}) =>
+export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort, publish, createdFrom, title } = {}) =>
   get(
     `/api/admin/uploads?${new URLSearchParams({
       page,
@@ -71,9 +72,17 @@ export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort,
       ...(sort && { sort }),
       ...(publish && { publish }),
       ...(createdFrom && { createdFrom }),
+      ...(title && { title }),
     })}`
   );
-export const moveUpload = (id, folderId) => request(`/api/admin/uploads/${id}`, { method: "PATCH", body: { folderId } });
+// ข้อมูลสำหรับหน้าแก้ไข -> { ...งานอัปโหลด, toolbarPosition, slug, viewer, pages }
+export const getUpload = (id) => get(`/api/admin/uploads/${encodeURIComponent(id)}`);
+export const getUploadPageUrl = (id, pageNo, size = "read") =>
+  get(`/api/admin/uploads/${encodeURIComponent(id)}/pages/${pageNo}?size=${size}`).then((r) => r.url);
+// changes: { folderId?, issueTitle?, category?, settings? }
+export const updateUpload = (id, changes) =>
+  request(`/api/admin/uploads/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });
+export const moveUpload = (id, folderId) => updateUpload(id, { folderId });
 // โฟลเดอร์ของผู้ใช้คนนี้ -> [{ id, name, fileCount }]
 export const listFolders = () => get("/api/admin/folders");
 export const createFolder = (name) => request("/api/admin/folders", { method: "POST", body: { name } });

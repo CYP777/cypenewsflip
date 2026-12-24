@@ -20,7 +20,7 @@ function ComingSoon() {
   );
 }
 
-export default function EditorSidebar({ active, onSelect }) {
+export default function EditorSidebar({ active, onSelect, sections = SECTIONS }) {
   const [collapsed, setCollapsed] = useState(false);
   const [openGroup, setOpenGroup] = useState("decorate");
 
@@ -47,7 +47,7 @@ export default function EditorSidebar({ active, onSelect }) {
       </div>
 
       <nav aria-label="เมนูแก้ไขหนังสือ" className="flex flex-col gap-1">
-        {SECTIONS.map(({ id, label, icon: Icon, children, status }) => {
+        {sections.map(({ id, label, icon: Icon, children, status }) => {
           if (!children) {
             const pending = status === "pending";
             return (

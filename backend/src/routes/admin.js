@@ -6,7 +6,7 @@ import { copyObject, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
 import foldersRouter from "./folders.js";
-import { visible } from "./issue.js";
+import { issueSlug, visible } from "./issue.js";
 import membersRouter from "./members.js";
 
 const router = Router();
@@ -311,11 +311,12 @@ router.post("/issues/:id/reprocess", async (req, res, next) => {
 
 // ---------- อัปโหลดจากหน้า Admin ----------
 
-// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&createdFrom=]  งานอัปโหลดของผู้ใช้คนนี้
+// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&createdFrom=][&title=]  งานอัปโหลดของผู้ใช้คนนี้
 // trash=1 = เฉพาะที่อยู่ในถังขยะ, ไม่ส่ง = เฉพาะที่ยังไม่ถูกลบ (เอกสารเก่าไม่มี deletedAt นับว่ายังไม่ถูกลบ)
 // folder=root = เฉพาะที่อยู่นอกโฟลเดอร์, ไม่ส่ง = ทุกโฟลเดอร์
 // sort=newest (ค่าเริ่มต้น) | oldest | name | name-desc
 // publish=published | scheduled | unpublished | not_ready, ไม่ส่ง = ทุกสถานะ
+// title= ชื่อตรงทั้งชื่อ (หน้าแก้ไขใช้หาไฟล์จาก URL)
 // createdFrom=YYYY-MM-DD ตามเวลาไทย = สร้างตั้งแต่วันนั้นเป็นต้นมา
 // -> { items, total, page, limit }
 router.get("/uploads", async (req, res, next) => {
@@ -323,11 +324,12 @@ router.get("/uploads", async (req, res, next) => {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const trash = req.query.trash === "1";
-    const { folder, sort = "newest", publish, createdFrom } = req.query;
+    const { folder, sort = "newest", publish, createdFrom, title } = req.query;
     if (folder !== undefined && folder !== "root" && !mongoose.isObjectIdOrHexString(folder))
       return res.status(400).json({ error: "invalid_folder" });
     if (!UPLOAD_SORTS.has(sort)) return res.status(400).json({ error: "invalid_sort" });
     if (publish !== undefined && !PUBLISH_FILTERS.has(publish)) return res.status(400).json({ error: "invalid_publish" });
+    if (title !== undefined && typeof title !== "string") return res.status(400).json({ error: "invalid_title" });
     const from = createdFrom === undefined ? undefined : bangkokMidnight(createdFrom);
     if (from === null) return res.status(400).json({ error: "invalid_date" });
     const filter = {
@@ -335,6 +337,7 @@ router.get("/uploads", async (req, res, next) => {
       deletedAt: trash ? { $ne: null } : null,
       ...(folder && { folderId: folder === "root" ? null : folder }),
       ...(from && { createdAt: { $gte: from } }),
+      ...(title !== undefined && { issueTitle: title }),
     };
     if (publish) {
       const issueIds = await Upload.distinct("issueId", filter);
@@ -366,24 +369,109 @@ router.get("/uploads", async (req, res, next) => {
   }
 });
 
-// PATCH /api/admin/uploads/:id  { folderId: <id> | null }  ย้ายไฟล์เข้า/ออกโฟลเดอร์ (ของตัวเองเท่านั้น)
+// งานอัปโหลดของตัวเองที่ไม่อยู่ในถังขยะ
+const ownUpload = (req) => ({ _id: req.params.id, createdBy: req.member.id, deletedAt: null });
+
+// GET /api/admin/uploads/:id  ข้อมูลสำหรับหน้าแก้ไข (ของตัวเองเท่านั้น)
+// slug = null ถ้าผู้อ่านยังเปิดไม่ได้, pages ว่าง = ยังประมวลผลไม่เสร็จ
+router.get("/uploads/:id", async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    const upload = await Upload.findOne(ownUpload(req)).lean();
+    if (!upload) return res.status(404).json({ error: "not_found" });
+    const [issue, published] = await Promise.all([
+      Issue.findById(upload.issueId, { issueDate: 1, daily: 1, code: 1, pages: 1 }).lean(),
+      Issue.exists({ _id: upload.issueId, ...visible() }),
+    ]);
+    res.json({
+      ...uploadSummary(upload),
+      toolbarPosition: upload.settingsOverride?.toolbarPosition ?? null,
+      slug: published ? issueSlug(issue) : null,
+      viewer: req.member.label,
+      pages: await Promise.all(
+        (issue?.pages ?? []).map(async (p) => ({
+          pageNo: p.pageNo,
+          width: p.width,
+          height: p.height,
+          thumb: await signGet(p.images.thumb, SIGNED_URL_TTL),
+        }))
+      ),
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// GET /api/admin/uploads/:id/pages/:pageNo?size=read|zoom  ภาพตัวอย่างในหน้าแก้ไข
+// /api/issues ให้เฉพาะฉบับที่เผยแพร่แล้ว เจ้าของต้องดูฉบับที่ยังไม่เผยแพร่ได้ด้วย
+router.get("/uploads/:id/pages/:pageNo", async (req, res, next) => {
+  try {
+    const { size = "read" } = req.query;
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    if (size !== "read" && size !== "zoom") return res.status(400).json({ error: "invalid_size" });
+    const upload = await Upload.findOne(ownUpload(req), { issueId: 1 }).lean();
+    const issue = upload && (await Issue.findById(upload.issueId, { pages: 1 }).lean());
+    const page = issue?.pages.find((p) => p.pageNo === Number(req.params.pageNo));
+    if (!page) return res.status(404).json({ error: "not_found" });
+    res.json({ url: await signGet(page.images[size], SIGNED_URL_TTL) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// PATCH /api/admin/uploads/:id  (ของตัวเองเท่านั้น) ส่งเฉพาะค่าที่ต้องการแก้
+// { folderId?: <id> | null, issueTitle?, category?, settings?: { toolbarPosition: { mobile, desktop } } }
 router.patch("/uploads/:id", async (req, res, next) => {
   try {
     const { id } = req.params;
-    const folderId = req.body?.folderId;
-    const createdBy = req.member.id;
+    const { folderId, issueTitle, category, settings } = req.body ?? {};
     if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "invalid_id" });
-    if (folderId !== null) {
-      if (!mongoose.isObjectIdOrHexString(folderId)) return res.status(400).json({ error: "invalid_folder" });
-      if (!(await Folder.exists({ _id: folderId, createdBy }))) return res.status(404).json({ error: "folder_not_found" });
+
+    // ค่าที่ต้องแก้ที่ฉบับด้วย (งานอัปโหลดเก็บไว้ให้ "ประมวลผลใหม่" ใช้ค่าล่าสุด)
+    const content = {};
+    for (const [key, value, max] of [["issueTitle", issueTitle, 200], ["category", category, 100]]) {
+      if (value === undefined) continue;
+      const text = typeof value === "string" ? value.trim() : "";
+      if (!text || text.length > max)
+        return res.status(400).json({ error: key === "issueTitle" ? "invalid_title" : "invalid_category" });
+      content[key] = text;
     }
-    const upload = await Upload.findOneAndUpdate(
-      { _id: id, createdBy, deletedAt: null },
-      { $set: { folderId } },
-      { returnDocument: "after" }
+    const parsed = parseSettings(settings);
+    if (parsed === null) return res.status(400).json({ error: "invalid_settings" });
+    if (parsed) content["settingsOverride.toolbarPosition"] = parsed.toolbarPosition;
+    const editing = Object.keys(content).length > 0;
+
+    if (folderId === undefined && !editing) return res.status(400).json({ error: "nothing_to_update" });
+    if (folderId !== undefined && folderId !== null) {
+      if (!mongoose.isObjectIdOrHexString(folderId)) return res.status(400).json({ error: "invalid_folder" });
+      if (!(await Folder.exists({ _id: folderId, createdBy: req.member.id })))
+        return res.status(404).json({ error: "folder_not_found" });
+    }
+
+    const set = { ...content, ...(folderId !== undefined && { folderId }) };
+    // worker อ่านค่าไปตั้งแต่เริ่มงาน (queued -> processing) และเขียนทับฉบับตอนจบ: แก้ระหว่างนั้นค่าจะหาย จึงให้รอก่อน
+    // ยังรอคิวอยู่แก้ได้ worker จะได้ค่าล่าสุดไปใช้
+    const before = await Upload.findOneAndUpdate(
+      { ...ownUpload(req), ...(editing && { status: { $ne: "processing" } }) },
+      { $set: set },
+      { returnDocument: "before" }
     ).lean();
-    if (!upload) return res.status(404).json({ error: "not_found" });
-    res.json(uploadSummary(upload));
+    if (!before) {
+      const busy = editing && (await Upload.exists(ownUpload(req)));
+      return busy ? res.status(409).json({ error: "upload_in_progress" }) : res.status(404).json({ error: "not_found" });
+    }
+    if (editing) {
+      await Issue.updateOne({ _id: before.issueId }, { $set: content });
+      const pick = (title, cat, toolbarPosition) => ({ issueTitle: title, category: cat, toolbarPosition });
+      const old = pick(before.issueTitle, before.category, before.settingsOverride?.toolbarPosition);
+      await audit(req, "issue.edited", before.issueId, old, {
+        ...old,
+        ...(content.issueTitle && { issueTitle: content.issueTitle }),
+        ...(content.category && { category: content.category }),
+        ...(parsed && { toolbarPosition: parsed.toolbarPosition }),
+      });
+    }
+    res.json(uploadSummary({ ...before, ...set }));
   } catch (e) {
     next(e);
   }
