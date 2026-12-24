@@ -29,8 +29,8 @@ export default function App() {
           <Route index element={<Latest />} />
           <Route path="issues/:id" element={<Reader />} />
           <Route path="archive" element={<Archive />} />
-          <Route path="*" element={<NotFound />} />
         </Route>
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </BrowserRouter>
   );

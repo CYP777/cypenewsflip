@@ -16,7 +16,6 @@ export default function AppLayout() {
 
   return (
     <div className="flex h-dvh flex-col">
-      <Navbar />
       {loginError ? (
         // login ล้มเหลว: ไม่ redirect อัตโนมัติ กันวนลูป
         <div role="alert" className="flex flex-col items-center gap-3 p-6 text-center">
