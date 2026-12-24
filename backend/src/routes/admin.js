@@ -172,7 +172,7 @@ router.get("/jobs", async (req, res, next) => {
 
 // POST /api/admin/ingest  สั่ง worker ดึงไฟล์จาก Google Drive ทันที (ไม่ต้องรอ cron ตี 1)
 // มีรอบ ingest ที่ยังรันอยู่ (เริ่มไม่เกิน 1 ชม.) = 409 กันสั่งซ้อน
-// triggered: false = ไม่ได้ตั้ง WORKER_JOB (dev) หรือสั่งไม่สำเร็จ ต้องรัน npm run ingest เอง
+// triggered: false = สั่ง worker ไม่สำเร็จ (หรือ production ไม่ได้ตั้ง WORKER_JOB)
 router.post("/ingest", async (req, res, next) => {
   try {
     const running = await Job.exists({
