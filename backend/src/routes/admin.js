@@ -369,6 +369,8 @@ router.get("/uploads", async (req, res, next) => {
   }
 });
 
+const sourceNoOf = (page) => page.sourceNo ?? page.pageNo;
+
 // งานอัปโหลดของตัวเองที่ไม่อยู่ในถังขยะ
 const ownUpload = (req) => ({ _id: req.params.id, createdBy: req.member.id, deletedAt: null });
 
@@ -391,6 +393,7 @@ router.get("/uploads/:id", async (req, res, next) => {
       pages: await Promise.all(
         (issue?.pages ?? []).map(async (p) => ({
           pageNo: p.pageNo,
+          sourceNo: sourceNoOf(p),
           width: p.width,
           height: p.height,
           thumb: await signGet(p.images.thumb, SIGNED_URL_TTL),
@@ -472,6 +475,56 @@ router.patch("/uploads/:id", async (req, res, next) => {
       });
     }
     res.json(uploadSummary({ ...before, ...set }));
+  } catch (e) {
+    next(e);
+  }
+});
+
+// PUT /api/admin/uploads/:id/page-order  { order: [sourceNo, ...] }  จัดเรียงหน้า (ของตัวเองเท่านั้น)
+// order ต้องมีทุกหน้าครบ หน้าละครั้ง
+router.put("/uploads/:id/page-order", async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    const upload = await Upload.findOne(ownUpload(req), { issueId: 1 }).lean();
+    if (!upload) return res.status(404).json({ error: "not_found" });
+    // ฉบับอาจถูกแทนที่ด้วยไฟล์อื่นไปแล้ว (Drive หรืองานอัปโหลดอื่น)
+    const issue = await Issue.findOne(
+      { _id: upload.issueId, "sourceFile.uploadId": upload._id },
+      { pages: 1, cover: 1, storagePrefix: 1, version: 1 }
+    ).lean();
+    if (!issue?.pages?.length) return res.status(409).json({ error: "pages_not_ready" });
+
+    const { order } = req.body ?? {};
+    const bySource = new Map(issue.pages.map((p) => [sourceNoOf(p), p]));
+    if (
+      !Array.isArray(order) ||
+      order.length !== bySource.size ||
+      new Set(order).size !== order.length ||
+      !order.every((n) => bySource.has(n))
+    )
+      return res.status(400).json({ error: "invalid_order" });
+
+    // เก็บที่งานอัปโหลดก่อน: ถ้า worker เริ่มทำใหม่หลังจากนี้จะได้ลำดับล่าสุดไปใช้
+    const saved = await Upload.updateOne(
+      { ...ownUpload(req), status: { $nin: ACTIVE_UPLOAD } },
+      { $set: { pageOrder: order } }
+    );
+    if (!saved.matchedCount) return res.status(409).json({ error: "upload_in_progress" });
+
+    const pages = order.map((n, i) => ({ ...bySource.get(n), pageNo: i + 1, sourceNo: n }));
+    // ปกต้องเป็นหน้าแรกเสมอ worker ทำไฟล์ปกไว้เฉพาะจากภาพหน้า 1 ของเวอร์ชันนั้น หน้าอื่นใช้ภาพของหน้านั้นแทน
+    const prefix = issue.storagePrefix;
+    const { images } = pages[0];
+    const cover =
+      images.zoom === `${prefix}/pages/1-zoom.webp`
+        ? { large: `${prefix}/cover-large.webp`, thumb: `${prefix}/cover-thumb.webp` }
+        : { large: images.zoom, thumb: images.read };
+    // version เปลี่ยน = worker ทำเวอร์ชันใหม่เสร็จพอดี ห้ามเขียนหน้าเวอร์ชันเก่าทับ
+    const updated = await Issue.updateOne({ _id: issue._id, version: issue.version }, { $set: { pages, cover } });
+    if (!updated.matchedCount) return res.status(409).json({ error: "upload_in_progress" });
+
+    await audit(req, "issue.pages_reordered", issue._id, { order: issue.pages.map(sourceNoOf) }, { order });
+    res.json({ order });
   } catch (e) {
     next(e);
   }

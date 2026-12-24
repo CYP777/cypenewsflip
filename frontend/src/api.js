@@ -82,6 +82,9 @@ export const getUploadPageUrl = (id, pageNo, size = "read") =>
 // changes: { folderId?, issueTitle?, category?, settings? }
 export const updateUpload = (id, changes) =>
   request(`/api/admin/uploads/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });
+// order: sourceNo ของทุกหน้าตามลำดับใหม่ (จาก getUpload().pages)
+export const reorderUploadPages = (id, order) =>
+  request(`/api/admin/uploads/${encodeURIComponent(id)}/page-order`, { method: "PUT", body: { order } });
 export const moveUpload = (id, folderId) => updateUpload(id, { folderId });
 // โฟลเดอร์ของผู้ใช้คนนี้ -> [{ id, name, fileCount }]
 export const listFolders = () => get("/api/admin/folders");

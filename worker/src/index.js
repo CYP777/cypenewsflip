@@ -159,10 +159,11 @@ const webp = (src, width, quality = WEBP_QUALITY) =>
 
 // เอาไฟล์ต้นฉบับทุกไฟล์มาเรียงเป็นหน้าตามลำดับ (ไม่ต้องรวมเป็น PDF ก่อน ภาพจึงไม่ถูกบีบอัดซ้ำ)
 // แปลงเป็นภาพ อัปขึ้น R2 เป็นเวอร์ชันใหม่ แล้วบันทึกเอกสาร + audit log
+// pageOrder: ลำดับหน้าที่ Admin จัดเอง (เลขหน้าตามไฟล์ต้นฉบับ) ไม่มี = ตามไฟล์
 // issueId: id ของเอกสาร (ไม่มี = เอกสารใหม่) daily: หนังสือพิมพ์รายวันจาก Drive
 async function buildIssue(
   db,
-  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle, settingsOverride }
+  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle, settingsOverride, pageOrder }
 ) {
   const id = existing?._id ?? issueId ?? new ObjectId();
   const counts = [];
@@ -176,33 +177,36 @@ async function buildIssue(
   const pages = [];
   let cover;
 
+  const sourcePages = sources.flatMap((src, i) => Array.from({ length: counts[i] }, (_, p) => ({ src, p: p + 1 })));
+  const natural = sourcePages.map((_, i) => i + 1);
+  const validOrder = pageOrder?.length === pageCount && natural.every((no) => pageOrder.includes(no));
+  const order = validOrder ? pageOrder : natural;
+
   // แปลงทีละหน้าเพื่อประหยัดหน่วยความจำ (/tmp ของ Cloud Run อยู่ใน RAM)
-  let n = 0;
-  for (const [i, src] of sources.entries()) {
-    for (let p = 1; p <= counts[i]; p++) {
-      n++;
-      const png = await renderSourcePage(src, p, path.join(work, `p${n}`), n === 1 ? Math.max(DPI, COVER_DPI) : DPI);
+  for (const [i, sourceNo] of order.entries()) {
+    const n = i + 1;
+    const { src, p } = sourcePages[sourceNo - 1];
+    const png = await renderSourcePage(src, p, path.join(work, `p${n}`), n === 1 ? Math.max(DPI, COVER_DPI) : DPI);
 
-      const img = sharp(png);
-      const meta = await img.metadata();
-      const images = {
-        zoom: `${prefix}/pages/${n}-zoom.webp`,
-        read: `${prefix}/pages/${n}-read.webp`,
-        thumb: `${prefix}/pages/${n}-thumb.webp`,
-      };
-      await putObject(images.zoom, await webp(img, ZOOM_WIDTH), "image/webp");
-      await putObject(images.read, await webp(img, READ_WIDTH), "image/webp");
-      await putObject(images.thumb, await webp(img, THUMB_WIDTH), "image/webp");
+    const img = sharp(png);
+    const meta = await img.metadata();
+    const images = {
+      zoom: `${prefix}/pages/${n}-zoom.webp`,
+      read: `${prefix}/pages/${n}-read.webp`,
+      thumb: `${prefix}/pages/${n}-thumb.webp`,
+    };
+    await putObject(images.zoom, await webp(img, ZOOM_WIDTH), "image/webp");
+    await putObject(images.read, await webp(img, READ_WIDTH), "image/webp");
+    await putObject(images.thumb, await webp(img, THUMB_WIDTH), "image/webp");
 
-      if (n === 1) {
-        cover = { large: `${prefix}/cover-large.webp`, thumb: `${prefix}/cover-thumb.webp` };
-        await putObject(cover.large, await webp(img, COVER_LARGE_WIDTH, COVER_QUALITY), "image/webp");
-        await putObject(cover.thumb, await webp(img, COVER_THUMB_WIDTH), "image/webp");
-      }
-
-      pages.push({ pageNo: n, width: meta.width, height: meta.height, images });
-      await rm(png, { force: true });
+    if (n === 1) {
+      cover = { large: `${prefix}/cover-large.webp`, thumb: `${prefix}/cover-thumb.webp` };
+      await putObject(cover.large, await webp(img, COVER_LARGE_WIDTH, COVER_QUALITY), "image/webp");
+      await putObject(cover.thumb, await webp(img, COVER_THUMB_WIDTH), "image/webp");
     }
+
+    pages.push({ pageNo: n, sourceNo, width: meta.width, height: meta.height, images });
+    await rm(png, { force: true });
   }
 
   // เอกสารเดิมเก็บ code เดิมไว้ ลิงก์ที่แชร์ไปแล้วจึงไม่เสีย
@@ -350,6 +354,7 @@ async function processUpload(db, upload) {
         publishAt: upload.publishAt,
         issueTitle: upload.issueTitle,
         settingsOverride: upload.settingsOverride,
+        pageOrder: upload.pageOrder,
         sourceFile: {
           uploadId: upload._id,
           name: label,

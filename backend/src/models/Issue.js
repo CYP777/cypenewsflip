@@ -4,7 +4,8 @@ const { Schema } = mongoose;
 const images = new Schema({ read: String, zoom: String, thumb: String }, { _id: false });
 
 const page = new Schema(
-  { pageNo: { type: Number, required: true }, width: Number, height: Number, images },
+  // sourceNo: ลำดับหน้าในไฟล์ต้นฉบับ (ไม่มี = เท่ากับ pageNo) ใช้อ้างถึงหน้าเดิมหลังจัดเรียงใหม่
+  { pageNo: { type: Number, required: true }, sourceNo: Number, width: Number, height: Number, images },
   { _id: false }
 );
 

@@ -17,6 +17,8 @@ const uploadSchema = new Schema(
         { _id: false }
       ),
     ],
+    // ลำดับหน้าที่จัดเอง: sourceNo ของแต่ละหน้าตามลำดับใหม่ (ไม่มี = ตามไฟล์) worker ใช้ตอนประมวลผลใหม่
+    pageOrder: { type: [Number], default: undefined },
     status: {
       type: String,
       enum: ["queued", "processing", "done", "failed"],

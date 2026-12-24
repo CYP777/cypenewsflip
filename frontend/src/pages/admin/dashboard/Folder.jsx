@@ -27,8 +27,15 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ListPagination } from "@/components/admin/ListPagination";
+import PageOrderDialog from "./PageOrderDialog";
 
 const PAGE_SIZE = 10;
+
+// สถานะที่ worker ยังทำไม่เสร็จ (ยังแก้ไขหน้าไม่ได้)
+const PENDING_TEXT = {
+  queued: "รอประมวลผล ยังแก้ไขหน้าไม่ได้",
+  processing: "กำลังประมวลผล ยังแก้ไขหน้าไม่ได้",
+};
 
 function EditLink({ upload, ...props }) {
   const { pathname, search } = useLocation();
@@ -278,7 +285,7 @@ export default function Folder() {
                 sort={sort}
                 filters={filters}
                 refreshKey={refreshKey}
-                onMoved={refresh}
+                onChanged={refresh}
               />
             )}
           </>
@@ -494,13 +501,14 @@ function MoveMenu({ upload, folders, disabled, onMove }) {
 }
 
 // รายการงานอัปโหลดของผู้ใช้ trash = แสดงเฉพาะที่อยู่ในถังขยะ, folder = id ของโฟลเดอร์ หรือ "root" (นอกโฟลเดอร์)
-function UploadList({ trash = false, folder, folders, view = "list", sort, filters = NO_FILTERS, refreshKey, onMoved }) {
+function UploadList({ trash = false, folder, folders, view = "list", sort, filters = NO_FILTERS, refreshKey, onChanged }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState(false);
+  const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
 
   useEffect(() => {
     let ignore = false; // กันผลของหน้าเก่ามาทับเมื่อกดเปลี่ยนหน้าเร็ว ๆ
@@ -531,7 +539,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
       setMoveError(true);
     } finally {
       setMoving(false);
-      onMoved(); // โหลดรายการและจำนวนไฟล์ในโฟลเดอร์ใหม่
+      onChanged(); // โหลดรายการและจำนวนไฟล์ในโฟลเดอร์ใหม่
     }
   };
 
@@ -626,6 +634,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                   <UnlockIcon />
                   การเข้าถึงแบบเปิด
                 </Badge>
+                {PENDING_TEXT[u.status] && <CardDescription>{PENDING_TEXT[u.status]}</CardDescription>}
                 {u.status === "failed" && u.error && (
                   <CardDescription className="text-destructive">{u.error}</CardDescription>
                 )}
@@ -633,7 +642,14 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
               <CardContent className="flex items-center">
                 {!trash && <CardAction className="relative z-10 flex items-center">
                   <Button variant="ghost" nativeButton={false} render={<EditLink upload={u} />}><Bolt />ปรับแต่ง</Button>
-                  <Button variant="ghost"><Pencil />แก้ไขหน้า</Button>
+                  <Button
+                    variant="ghost"
+                    aria-haspopup="dialog"
+                    disabled={!u.pageCount || Boolean(PENDING_TEXT[u.status])}
+                    onClick={() => setOrdering(u)}
+                  >
+                    <Pencil />แก้ไขหน้า
+                  </Button>
                   <Button variant="ghost"><ArrowDownToLine />ดาวน์โหลด</Button>
                   <Button variant="ghost"><Share2 />แชร์</Button>
                   <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
@@ -646,6 +662,16 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
       )}
 
       <ListPagination className="mt-2" page={page} totalPages={totalPages} onChange={setPage} disabled={loading} />
+      {ordering && (
+        <PageOrderDialog
+          upload={ordering}
+          onClose={() => setOrdering(null)}
+          onSaved={() => {
+            setOrdering(null);
+            onChanged(); // หน้าแรกอาจเปลี่ยน ภาพปกจึงต้องโหลดใหม่
+          }}
+        />
+      )}
     </div>
   );
 }
