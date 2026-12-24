@@ -18,7 +18,7 @@ const pageLimiter = rateLimitPerMember({
 });
 
 // ฉบับที่เผยแพร่แล้ว
-const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
+export const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
 const ISSUE_CODE = /^[a-z]+-\d+$/;
 // :id ใน /issues/:id
 //   YYYY-MM-DD = หนังสือพิมพ์รายวันของวันนั้น, <หมวด>-<เลขรัน> = เอกสารอื่น (code)

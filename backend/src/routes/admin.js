@@ -6,6 +6,7 @@ import { copyObject, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
 import foldersRouter from "./folders.js";
+import { visible } from "./issue.js";
 import membersRouter from "./members.js";
 
 const router = Router();
@@ -24,6 +25,26 @@ const FILE_TYPES = {
 };
 const EXT = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const ACTIVE_UPLOAD = ["queued", "processing"];
+// ตัวเลือกของ GET /uploads (Map กันค่าอย่าง "constructor" จาก query)
+const UPLOAD_SORTS = new Map([
+  ["newest", { createdAt: -1, _id: -1 }],
+  ["oldest", { createdAt: 1, _id: 1 }],
+  ["name", { issueTitle: 1, _id: 1 }],
+  ["name-desc", { issueTitle: -1, _id: -1 }],
+]);
+// สถานะการเผยแพร่ดูจากฉบับที่งานนี้สร้าง
+// not_ready = ยังไม่มีฉบับ (กำลังประมวลผลหรือไม่สำเร็จ)
+const PUBLISH_FILTERS = new Map([
+  ["published", visible],
+  ["scheduled", () => ({ status: "ready", publishAt: { $gt: new Date() } })],
+  ["unpublished", () => ({ status: "unpublished" })],
+  ["not_ready", () => ({})],
+]);
+// "YYYY-MM-DD" -> เที่ยงคืนเวลาไทยของวันนั้น, null = ไม่ถูกต้อง
+const bangkokMidnight = (v) => {
+  const at = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00+07:00`) : null;
+  return at && !Number.isNaN(at.getTime()) ? at : null;
+};
 // ตำแหน่งแถบเครื่องมือจากแผงธีม (ตรงกับ TOOLBAR_POSITIONS ใน frontend/src/lib/flipbookTheme.js)
 const TOOLBAR_POSITIONS = new Set(["bottom", "top", "left", "right"]);
 // settings จากหน้าสร้าง -> ค่า Flipbook เฉพาะฉบับ (settingsOverride) รับเฉพาะค่าที่หน้าอ่านใช้จริง
@@ -290,26 +311,41 @@ router.post("/issues/:id/reprocess", async (req, res, next) => {
 
 // ---------- อัปโหลดจากหน้า Admin ----------
 
-// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root]  งานอัปโหลดของผู้ใช้คนนี้ ใหม่สุดก่อน
+// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&createdFrom=]  งานอัปโหลดของผู้ใช้คนนี้
 // trash=1 = เฉพาะที่อยู่ในถังขยะ, ไม่ส่ง = เฉพาะที่ยังไม่ถูกลบ (เอกสารเก่าไม่มี deletedAt นับว่ายังไม่ถูกลบ)
 // folder=root = เฉพาะที่อยู่นอกโฟลเดอร์, ไม่ส่ง = ทุกโฟลเดอร์
+// sort=newest (ค่าเริ่มต้น) | oldest | name | name-desc
+// publish=published | scheduled | unpublished | not_ready, ไม่ส่ง = ทุกสถานะ
+// createdFrom=YYYY-MM-DD ตามเวลาไทย = สร้างตั้งแต่วันนั้นเป็นต้นมา
 // -> { items, total, page, limit }
 router.get("/uploads", async (req, res, next) => {
   try {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const trash = req.query.trash === "1";
-    const { folder } = req.query;
+    const { folder, sort = "newest", publish, createdFrom } = req.query;
     if (folder !== undefined && folder !== "root" && !mongoose.isObjectIdOrHexString(folder))
       return res.status(400).json({ error: "invalid_folder" });
+    if (!UPLOAD_SORTS.has(sort)) return res.status(400).json({ error: "invalid_sort" });
+    if (publish !== undefined && !PUBLISH_FILTERS.has(publish)) return res.status(400).json({ error: "invalid_publish" });
+    const from = createdFrom === undefined ? undefined : bangkokMidnight(createdFrom);
+    if (from === null) return res.status(400).json({ error: "invalid_date" });
     const filter = {
       createdBy: req.member.id,
       deletedAt: trash ? { $ne: null } : null,
       ...(folder && { folderId: folder === "root" ? null : folder }),
+      ...(from && { createdAt: { $gte: from } }),
     };
+    if (publish) {
+      const issueIds = await Upload.distinct("issueId", filter);
+      const matched = await Issue.distinct("_id", { _id: { $in: issueIds }, ...PUBLISH_FILTERS.get(publish)() });
+      filter.issueId = publish === "not_ready" ? { $nin: matched } : { $in: matched };
+    }
+    const query = Upload.find(filter).sort(UPLOAD_SORTS.get(sort));
+    // เรียงชื่อแบบไทยและนับเลข (ฉบับ 2 ก่อน ฉบับ 10) เหมือนรายการโฟลเดอร์
+    if (sort.startsWith("name")) query.collation({ locale: "th", numericOrdering: true });
     const [list, total] = await Promise.all([
-      Upload.find(filter)
-        .sort({ createdAt: -1, _id: -1 })
+      query
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),

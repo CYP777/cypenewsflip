@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { ArrowDownToLine, ArrowUpDown, Bolt, ChartPie, ChevronLeft, EllipsisVertical, FileText, Folder as FolderIcon, FolderOutput, FolderPlus, Funnel, List, Pencil, SearchIcon, Share2, Trash2, UnlockIcon } from "lucide-react";
+import { ArrowDownToLine, ArrowUpDown, Bolt, ChartPie, ChevronLeft, EllipsisVertical, FileText, Folder as FolderIcon, FolderOutput, FolderPlus, Funnel, LayoutGrid, List, Pencil, RefreshCw, RotateCcw, SearchIcon, Share2, Trash2, UnlockIcon } from "lucide-react";
 import { createFolder, deleteFolder, listFolders, listUploads, moveUpload, renameFolder } from "@/api";
 import { TabBar } from "@/components/admin/TabBar";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ACCESS_OPTIONS } from "@/lib/access";
 import { issueLabel } from "@/lib/issue";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -16,9 +17,13 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ListPagination } from "@/components/admin/ListPagination";
@@ -33,6 +38,46 @@ const SUB_TABS = [
   { id: "trash", label: "ถังขยะ" },
 ];
 
+const SORTS = [
+  { id: "newest", label: "ใหม่สุดก่อน" },
+  { id: "oldest", label: "เก่าสุดก่อน" },
+  { id: "name", label: "ชื่อ ก-ฮ, A-Z" },
+  { id: "name-desc", label: "ชื่อ ฮ-ก, Z-A" },
+];
+
+const PUBLISH_OPTIONS = [
+  { id: "", label: "ทั้งหมด" },
+  { id: "published", label: "เผยแพร่แล้ว" },
+  { id: "scheduled", label: "ตั้งเวลาเผยแพร่" },
+  { id: "unpublished", label: "ถอนการเผยแพร่" },
+  { id: "not_ready", label: "ยังไม่พร้อม (กำลังประมวลผลหรือไม่สำเร็จ)" },
+];
+
+const ACCESS_FILTERS = [
+  { id: "", label: "ทั้งหมด" },
+  ...ACCESS_OPTIONS.map(({ id, label }) =>
+    id === "open" ? { id, label } : { id, label: `${label} (ยังไม่เปิดใช้งาน)`, disabled: true }
+  ),
+];
+
+const CREATED_OPTIONS = [
+  { id: "", label: "ทั้งหมด" },
+  { id: "today", label: "วันนี้", days: 1 },
+  { id: "7d", label: "7 วันล่าสุด", days: 7 },
+  { id: "30d", label: "30 วันล่าสุด", days: 30 },
+  { id: "90d", label: "90 วันล่าสุด", days: 90 },
+  { id: "365d", label: "1 ปีล่าสุด", days: 365 },
+];
+
+const createdFromOf = (id) => {
+  const days = CREATED_OPTIONS.find((o) => o.id === id)?.days;
+  return days && new Date(Date.now() + (7 - (days - 1) * 24) * 3600 * 1000).toISOString().slice(0, 10);
+};
+
+const NO_FILTERS = { publish: "", access: "", created: "" };
+const hasFilters = (filters) => Object.values(filters).some(Boolean);
+const DEFAULT_DISPLAY = { view: "list", sort: "newest", filters: NO_FILTERS };
+
 const FOLDER_ERRORS = {
   invalid_name: "กรุณากรอกชื่อโฟลเดอร์ ไม่เกิน 100 ตัวอักษร",
   name_taken: "มีโฟลเดอร์ชื่อนี้อยู่แล้ว",
@@ -41,13 +86,16 @@ const FOLDER_ERRORS = {
 
 export default function Folder() {
   const [subTab, setSubTab] = useState(SUB_TABS[0].id);
-  // โฟลเดอร์ที่เปิดอยู่เก็บใน URL (?folder=<ชื่อ> ชื่อไม่ซ้ำกันในแต่ละคน) ปุ่มย้อนกลับของเบราว์เซอร์จึงใช้ได้
   const [params, setParams] = useSearchParams();
   const folderName = params.get("folder");
   const [folders, setFolders] = useState(null);
   const [foldersError, setFoldersError] = useState(false);
   const [dialog, setDialog] = useState(null); // { mode: "create" | "rename" | "delete", folder? }
   const [refreshKey, setRefreshKey] = useState(0);
+  const [display, setDisplay] = useState(DEFAULT_DISPLAY);
+  const { view, sort, filters } = display;
+  const [filterOpen, setFilterOpen] = useState(false);
+  const changeDisplay = (changes) => setDisplay((d) => ({ ...d, ...changes }));
   const refresh = () => setRefreshKey((k) => k + 1);
 
   useEffect(() => {
@@ -70,12 +118,15 @@ export default function Folder() {
     openFolder(null);
   };
   const current = folderName ? folders?.find((f) => f.name === folderName) : null;
+  const sortedFolders = sort === "name-desc" ? folders?.toReversed() : folders;
+  const isTrash = subTab === "trash";
+  const nextView = view === "list" ? "grid" : "list";
+  const viewLabel = nextView === "grid" ? "แสดงไฟล์แบบตาราง" : "แสดงไฟล์แบบรายการ";
 
   const onDialogDone = (saved) => {
     const isOpen = current && dialog.folder?.id === current.id;
     if (dialog.mode === "delete" && isOpen) openFolder(null, { replace: true });
     if (dialog.mode === "rename") {
-      // อัปเดตชื่อในรายการพร้อม URL ไม่งั้นจะหาโฟลเดอร์ไม่เจอจนกว่าจะโหลดใหม่เสร็จ
       setFolders((list) => list.map((f) => (f.id === saved.id ? saved : f)));
       if (isOpen) openFolder(saved.name, { replace: true });
     }
@@ -105,10 +156,53 @@ export default function Folder() {
               <FolderPlus />
             </Button>
             <div className="mx-2 min-h-4 border-l border-border" />
-            <Button variant="ghost"><List /></Button>
-            <Button variant="ghost"><ArrowUpDown /></Button>
-            <Button variant="ghost"><Funnel /></Button>
-            <Button variant="ghost"><EllipsisVertical /></Button>
+            <Button
+              variant="ghost"
+              aria-label={viewLabel}
+              title={viewLabel}
+              disabled={isTrash}
+              onClick={() => changeDisplay({ view: nextView })}
+            >
+              {nextView === "grid" ? <LayoutGrid /> : <List />}
+            </Button>
+            <ChoiceMenu
+              label="เรียงลำดับ"
+              icon={<ArrowUpDown />}
+              options={SORTS}
+              value={sort}
+              defaultValue={DEFAULT_DISPLAY.sort}
+              onChange={(id) => changeDisplay({ sort: id })}
+              disabled={isTrash}
+            />
+            <Button
+              variant="ghost"
+              aria-label={hasFilters(filters) ? "ตัวกรอง (กำลังใช้งาน)" : "ตัวกรอง"}
+              title={hasFilters(filters) ? "ตัวกรอง (กำลังใช้งาน)" : "ตัวกรอง"}
+              aria-haspopup="dialog"
+              className={hasFilters(filters) ? "text-brand" : undefined}
+              disabled={isTrash}
+              onClick={() => setFilterOpen(true)}
+            >
+              <Funnel />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                disabled={isTrash}
+                render={<Button variant="ghost" aria-label="ตัวเลือกเพิ่มเติม" title="ตัวเลือกเพิ่มเติม" />}
+              >
+                <EllipsisVertical />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onClick={refresh}>
+                  <RefreshCw />
+                  รีเฟรชรายการ
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setDisplay(DEFAULT_DISPLAY)}>
+                  <RotateCcw />
+                  คืนค่าการแสดงผลเริ่มต้น
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </div>
@@ -137,7 +231,7 @@ export default function Folder() {
             ) : (
               folders?.length > 0 && (
                 <ul aria-label="โฟลเดอร์" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                  {folders.map((f) => (
+                  {sortedFolders.map((f) => (
                     <li
                       key={f.id}
                       className="flex items-center gap-1 rounded-xl bg-card pr-2 ring-1 ring-foreground/10 transition-colors hover:bg-brand/5"
@@ -159,12 +253,14 @@ export default function Folder() {
                 </ul>
               )
             )}
-            {/* เปิดโฟลเดอร์อยู่: ต้องรู้ id จากรายการโฟลเดอร์ก่อนจึงโหลดไฟล์ได้ */}
             {(!folderName || current) && (
               <UploadList
-                key={current?.id ?? "root"}
+                key={`${current?.id ?? "root"}:${sort}:${JSON.stringify(filters)}`}
                 folder={current?.id ?? "root"}
                 folders={folders ?? []}
+                view={view}
+                sort={sort}
+                filters={filters}
                 refreshKey={refreshKey}
                 onMoved={refresh}
               />
@@ -172,8 +268,98 @@ export default function Folder() {
           </>
         )}
       </section>
+      {filterOpen && (
+        <FilterDialog
+          value={filters}
+          onClose={() => setFilterOpen(false)}
+          onApply={(next) => {
+            changeDisplay({ filters: next });
+            setFilterOpen(false);
+          }}
+        />
+      )}
       {dialog && <FolderDialog {...dialog} onClose={() => setDialog(null)} onDone={onDialogDone} />}
     </>
+  );
+}
+
+// ปุ่มไอคอนที่เปิดเมนูให้เลือกได้หนึ่งค่า ไอคอนเปลี่ยนสีเมื่อไม่ได้ใช้ค่าเริ่มต้น
+function ChoiceMenu({ label, icon, options, value, defaultValue, onChange, disabled }) {
+  const text = `${label}: ${options.find((o) => o.id === value).label}`;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        render={
+          <Button variant="ghost" aria-label={text} title={text} className={value !== defaultValue ? "text-brand" : undefined} />
+        }
+      >
+        {icon}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          <DropdownMenuLabel>{label}</DropdownMenuLabel>
+          {options.map((o) => (
+            <DropdownMenuRadioItem key={o.id} value={o.id} closeOnClick>
+              {o.label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function FilterDialog({ value, onClose, onApply }) {
+  const [draft, setDraft] = useState(value);
+  const set = (field) => (next) => setDraft((d) => ({ ...d, [field]: next }));
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <DialogTitle>ตัวกรอง</DialogTitle>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onApply(draft);
+          }}
+          className="flex flex-col gap-4"
+        >
+          <FieldGroup>
+            <FilterRadios name="publish" legend="สถานะการเผยแพร่" options={PUBLISH_OPTIONS} value={draft.publish} onChange={set("publish")} />
+            <FilterRadios name="access" legend="การมองเห็น" options={ACCESS_FILTERS} value={draft.access} onChange={set("access")} />
+            <FilterRadios
+              name="created"
+              legend="วันที่สร้าง"
+              options={CREATED_OPTIONS}
+              value={draft.created}
+              onChange={set("created")}
+              className="grid-cols-2"
+            />
+          </FieldGroup>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => onApply(NO_FILTERS)}>ล้างตัวกรอง</Button>
+            <Button type="submit">ใช้ตัวกรอง</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function FilterRadios({ name, legend, options, value, onChange, className }) {
+  return (
+    <FieldSet>
+      <FieldLegend variant="label">{legend}</FieldLegend>
+      <RadioGroup aria-label={legend} value={value} onValueChange={onChange} className={className}>
+        {options.map((o) => (
+          <Field key={o.id} orientation="horizontal" data-disabled={o.disabled}>
+            <RadioGroupItem value={o.id} id={`filter-${name}-${o.id || "all"}`} disabled={o.disabled} />
+            <FieldLabel htmlFor={`filter-${name}-${o.id || "all"}`} className="font-normal">{o.label}</FieldLabel>
+          </Field>
+        ))}
+      </RadioGroup>
+    </FieldSet>
   );
 }
 
@@ -292,7 +478,7 @@ function MoveMenu({ upload, folders, disabled, onMove }) {
 }
 
 // รายการงานอัปโหลดของผู้ใช้ trash = แสดงเฉพาะที่อยู่ในถังขยะ, folder = id ของโฟลเดอร์ หรือ "root" (นอกโฟลเดอร์)
-function UploadList({ trash = false, folder, folders, refreshKey, onMoved }) {
+function UploadList({ trash = false, folder, folders, view = "list", sort, filters = NO_FILTERS, refreshKey, onMoved }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
@@ -304,7 +490,8 @@ function UploadList({ trash = false, folder, folders, refreshKey, onMoved }) {
     let ignore = false; // กันผลของหน้าเก่ามาทับเมื่อกดเปลี่ยนหน้าเร็ว ๆ
     setLoading(true);
     setError(null);
-    listUploads(page, PAGE_SIZE, { trash, folder })
+    const { publish, created } = filters; // access ไม่ต้องส่ง: ทุกฉบับเป็นแบบเปิด
+    listUploads(page, PAGE_SIZE, { trash, folder, sort, publish, createdFrom: createdFromOf(created) })
       .then((res) => {
         if (ignore) return;
         const last = Math.max(1, Math.ceil(res.total / PAGE_SIZE));
@@ -317,7 +504,7 @@ function UploadList({ trash = false, folder, folders, refreshKey, onMoved }) {
     return () => {
       ignore = true;
     };
-  }, [page, trash, folder, refreshKey]);
+  }, [page, trash, folder, sort, filters, refreshKey]);
 
   const move = async (id, target) => {
     setMoving(true);
@@ -365,7 +552,41 @@ function UploadList({ trash = false, folder, folders, refreshKey, onMoved }) {
           ))}
         </div>
       ) : data.items.length === 0 ? (
-        <p className="flex justify-center text-brand/60">{trash ? "ไม่มีไฟล์ที่ถูกลบ" : folder !== "root" ? "ยังไม่มีไฟล์ในโฟลเดอร์นี้" : folders.length > 0 ? "ไม่มีไฟล์นอกโฟลเดอร์" : "ยังไม่มีไฟล์ที่คุณอัปโหลด"}</p>
+        <p className="flex justify-center text-brand/60">{trash ? "ไม่มีไฟล์ที่ถูกลบ" : hasFilters(filters) ? "ไม่มีไฟล์ที่ตรงกับตัวกรอง" : folder !== "root" ? "ยังไม่มีไฟล์ในโฟลเดอร์นี้" : folders.length > 0 ? "ไม่มีไฟล์นอกโฟลเดอร์" : "ยังไม่มีไฟล์ที่คุณอัปโหลด"}</p>
+      ) : view === "grid" ? (
+        <div
+          aria-busy={loading}
+          className={`grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 ${loading ? "opacity-60" : ""}`}
+        >
+          {data.items.map((u) => (
+            <Card key={u.id} className="gap-3 px-3 py-3 has-[>img:first-child]:pt-3 *:[img:first-child]:rounded-sm">
+              {u.coverThumbUrl ? (
+                <img
+                  src={u.coverThumbUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="aspect-7/9 w-full rounded-sm border bg-white object-cover object-top"
+                />
+              ) : (
+                <div className="flex aspect-7/9 w-full items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                  <FileText />
+                </div>
+              )}
+              <div className="flex items-start gap-1">
+                <div className="min-w-0 flex-1">
+                  <CardTitle className="truncate" title={issueLabel(u)}>{issueLabel(u)}</CardTitle>
+                  <CardDescription>{formatDateTime(u.createdAt)}</CardDescription>
+                  {u.status === "failed" && u.error && (
+                    <CardDescription className="line-clamp-2 text-destructive" title={u.error}>{u.error}</CardDescription>
+                  )}
+                </div>
+                <div>
+                  <MoveMenu upload={u} folders={folders} disabled={moving} onMove={move} />
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
       ) : (
         <div aria-busy={loading} className={`flex flex-col gap-2 ${loading ? "opacity-60" : ""}`}>
           {data.items.map((u) => (
