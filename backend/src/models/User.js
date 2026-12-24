@@ -10,6 +10,7 @@ const userSchema = new Schema(
     userName: { type: String, unique: true },
     firstName: { type: String, trim: true },
     lastName: { type: String, trim: true },
+    avatarKey: { type: String }, // key ของรูปโปรไฟล์ใน R2
     role: { type: String, enum: ["reader", "editor", "admin"], default: "reader" },
     status: { type: String, enum: ["active", "suspended", "deleted"], default: "active" },
   },

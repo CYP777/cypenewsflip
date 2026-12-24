@@ -22,6 +22,16 @@ const FILE_TYPES = {
 };
 const EXT = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const ACTIVE_UPLOAD = ["queued", "processing"];
+// ตำแหน่งแถบเครื่องมือจากแผงธีม (ตรงกับ TOOLBAR_POSITIONS ใน frontend/src/lib/flipbookTheme.js)
+const TOOLBAR_POSITIONS = new Set(["bottom", "top", "left", "right"]);
+// settings จากหน้าสร้าง -> ค่า Flipbook เฉพาะฉบับ (settingsOverride) รับเฉพาะค่าที่หน้าอ่านใช้จริง
+// คืน undefined = ไม่ได้ส่งมา, null = ค่าไม่ถูกต้อง
+const parseSettings = (settings) => {
+  if (settings === undefined || settings === null) return undefined;
+  const tp = settings?.toolbarPosition;
+  if (!tp || !TOOLBAR_POSITIONS.has(tp.mobile) || !TOOLBAR_POSITIONS.has(tp.desktop)) return null;
+  return { toolbarPosition: { mobile: tp.mobile, desktop: tp.desktop } };
+};
 
 // วันที่วันนี้ตามเวลาไทย (YYYY-MM-DD)
 const todayInBangkok = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
@@ -339,16 +349,16 @@ router.post("/upload-files", async (req, res, next) => {
 });
 
 // POST /api/admin/uploads  รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker สร้างเป็นเอกสารใหม่
-// { issueTitle, category, publishAt?, files: [{ key, name, size, type }] }
+// { issueTitle, category, publishAt?, settings?: { toolbarPosition: { mobile, desktop } }, files: [{ key, name, size, type }] }
 // วันที่ของเอกสาร = วันที่อัปโหลด (เวลาไทย)
 router.post("/uploads", async (req, res, next) => {
   try {
     const { publishAt, files } = req.body ?? {};
-    const issueTitle = typeof req.body?.issueTitle === "string" ? req.body.issueTitle.trim() : "";
-    const category = typeof req.body?.category === "string" ? req.body.category.trim() : "";
-    if (!issueTitle || issueTitle.length > 200) return res.status(400).json({ error: "invalid_title" });
-    if (!category || category.length > 100) return res.status(400).json({ error: "invalid_category" });
+    // หมวดหมู่ยังไม่บังคับ (ไม่ส่งมา = worker ใช้รหัส "doc")
+    const category = typeof req.body?.category === "string" ? req.body.category.trim().slice(0, 100) || undefined : undefined;
     const issueDate = todayInBangkok();
+    const settingsOverride = parseSettings(req.body?.settings);
+    if (settingsOverride === null) return res.status(400).json({ error: "invalid_settings" });
 
     let at = defaultPublishAt(issueDate);
     if (publishAt !== undefined && publishAt !== null && publishAt !== "") {
@@ -375,6 +385,10 @@ router.post("/uploads", async (req, res, next) => {
     }
     if (total > MAX_TOTAL_SIZE) return res.status(400).json({ error: "too_large" });
 
+    // ชื่อเรื่อง: ที่ส่งมา หรือชื่อไฟล์แรก (ตัดนามสกุล)
+    const sentTitle = typeof req.body?.issueTitle === "string" ? req.body.issueTitle.trim() : "";
+    const issueTitle = (sentTitle || files[0].name.replace(/\.[^.]+$/, "").trim() || files[0].name).slice(0, 200);
+
     // ไฟล์ต้องขึ้น R2 ครบและขนาดตรงกับที่บอกไว้
     for (const f of files) {
       if ((await objectSize(f.key)) !== f.size) return res.status(400).json({ error: "file_missing", file: f.name });
@@ -387,6 +401,7 @@ router.post("/uploads", async (req, res, next) => {
       issueDate,
       issueTitle,
       category,
+      settingsOverride,
       publishAt: at,
       files: [],
       status: "queued",

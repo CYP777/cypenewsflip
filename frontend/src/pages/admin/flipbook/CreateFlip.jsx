@@ -36,8 +36,11 @@ import { inspectPdf } from "@/lib/pdfInfo";
 import { cn } from "@/lib/utils";
 import DesignPanel from "./design/DesignPanel";
 import { DEFAULT_DESIGN } from "./design/sections";
+import MonetizePanel from "./monetize/MonetizePanel";
+import { useBanners } from "./monetize/MonetizeSections";
 import SharePanel from "./share/SharePanel";
 import ThemePanel from "./theme/ThemePanel";
+import VisionPanel from "./vision/VisionPanel";
 
 // ตรงกับที่ backend รับ (routes/admin.js) และ worker (จำนวนหน้ารวมไม่เกิน 200)
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
@@ -84,9 +87,8 @@ const ERRORS = {
   too_large: "ไฟล์รวมกันใหญ่เกิน 100MB",
   too_many_files: `รวมได้ไม่เกิน ${MAX_FILES} ไฟล์ต่อฉบับ`,
   invalid_file: "มีไฟล์ที่ไม่รองรับ (รับเฉพาะ PDF และรูปภาพ JPG, PNG, WebP)",
-  invalid_title: "ชื่อหนังสือต้องไม่ว่างและยาวไม่เกิน 200 ตัวอักษร",
-  invalid_category: "เลือกหมวดหมู่",
   invalid_publish_at: "เวลาเผยแพร่ไม่ถูกต้อง",
+  invalid_settings: "ตำแหน่งแถบเครื่องมือไม่ถูกต้อง",
   file_missing: "มีไฟล์ที่ยังขึ้นที่เก็บไม่ครบ ลองลบแล้วอัปโหลดไฟล์นั้นใหม่",
   put_failed: "อัปโหลดไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองใหม่",
   forbidden: "บัญชีนี้ไม่มีสิทธิ์อัปโหลด",
@@ -253,7 +255,14 @@ export default function CreateFlip() {
     category: "",
   });
   const [design, setDesign] = useState(DEFAULT_DESIGN);
+  const [vision, setVision] = useState({
+    access: "open",
+    searchIndex: "approve_permission",
+  });
+  const setVisionField = (field, next) =>
+    setVision((prev) => ({ ...prev, [field]: next }));
   const queue = useUploadQueue();
+  const banners = useBanners();
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState("");
 
@@ -291,21 +300,20 @@ export default function CreateFlip() {
           ? "กำลังอ่านจำนวนหน้าของไฟล์ PDF…"
           : totalPages > MAX_PAGES
             ? `จำนวนหน้ารวม ${totalPages} หน้า เกิน ${MAX_PAGES} หน้า`
-            : !form.title.trim()
-              ? "ใส่ชื่อหนังสือในแผงข้อมูลหนังสือ"
-              : !form.category
-                ? "เลือกหมวดหมู่ในแผงข้อมูลหนังสือ"
-                : null;
+              : null;
 
   const merge = async () => {
     if (blocker || merging) return;
     setMergeError("");
     setMerging(true);
     try {
-      // สร้างเป็นเอกสารใหม่เสมอ วันที่ของเอกสาร = วันที่อัปโหลด (backend กำหนด)
       await mergeUpload({
-        issueTitle: form.title.trim(),
-        category: form.category,
+        settings: {
+          toolbarPosition: {
+            mobile: design.toolbar_position_mobile,
+            desktop: design.toolbar_position_desktop,
+          },
+        },
         files: items.map((it) => ({
           key: it.key,
           name: it.file.name,
@@ -352,10 +360,17 @@ export default function CreateFlip() {
                   disabled={merging}
                 />
               ) : section === "share" ? (
-                // เอกสารยังไม่มี id จนกว่าจะเผยแพร่ ลิงก์จึงยังว่าง
                 <SharePanel />
+              ) : section === "revenue" ? (
+                <MonetizePanel banners={banners} disabled={merging} />
+              ) : section === "visibility" ? (
+                <VisionPanel
+                  value={vision}
+                  onChange={setVisionField}
+                  disabled={merging}
+                />
               ) : (
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground text-center">
                   ส่วนนี้ยังไม่พร้อมใช้งาน
                 </p>
               )}

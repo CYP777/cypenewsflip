@@ -1,21 +1,18 @@
 import { embedToken, isFramed, refreshToken } from "@/lib/embed";
 const BASE = import.meta.env.VITE_API_URL ?? "";
-// ใช้เฉพาะตอน dev ก่อนได้ OAuth ขององค์กร (backend ปิดทางนี้บน production)
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN;
 
 async function request(path, { method = "GET", body } = {}, retried = false) {
   const headers = DEV_TOKEN ? { "x-dev-token": DEV_TOKEN } : {};
   if (embedToken()) headers.Authorization = `Bearer ${embedToken()}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isFile = body instanceof Blob;
+  if (body !== undefined) headers["Content-Type"] = isFile ? body.type : "application/json";
   const res = await fetch(`${BASE}${path}`, {
     method,
     credentials: "include",
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || isFile ? body : JSON.stringify(body),
   });
-  // ยังไม่ login: ส่งไปหน้า login แล้วกลับมาที่หน้าเดิม (ยกเว้นเพิ่ง login ล้มเหลว กันวนลูป)
-  // ใน iframe: หน้า login ของ OAuth เปิดใน frame ไม่ได้ จึงขอ token ใหม่จากเว็บแม่แล้วลองใหม่ครั้งเดียว
-  // (หน้าเดิมที่อ่านอยู่จึงไม่หาย)
   if (res.status === 401 && isFramed) {
     if (!retried && (await refreshToken())) return request(path, { method, body }, true);
   } else if (res.status === 401 && !new URLSearchParams(location.search).has("login_error")) redirectToLogin();
@@ -42,6 +39,9 @@ export async function logout() {
 }
 
 export const getMe = () => get("/api/auth/me");
+export const updateMe = (profile) => request("/api/auth/me", { method: "PATCH", body: profile });
+export const updateMyAvatar = (blob) => request("/api/auth/me/avatar", { method: "PUT", body: blob });
+export const deleteMyAvatar = () => request("/api/auth/me/avatar", { method: "DELETE" });
 export const listIssues = (month, category) =>
   get(`/api/issues?${new URLSearchParams({ month, ...(category ? { category } : {}) })}`);
 export const listCategories = () => get("/api/issues/categories");

@@ -31,7 +31,7 @@ function Reader({ embed = false }) {
     <main className={embed ? "flex h-dvh flex-col" : "flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1"}>
       {embed ? <h1 className="sr-only">{title}</h1> : <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">{title}</h1>}
       <div className="min-h-0 flex-1">
-        <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} watermarkMode={issue.watermark} />
+        <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} watermarkMode={issue.watermark} toolbarPosition={issue.toolbarPosition} />
       </div>
     </main>
   );

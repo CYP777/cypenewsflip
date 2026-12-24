@@ -162,7 +162,7 @@ const webp = (src, width, quality = WEBP_QUALITY) =>
 // issueId: id ของเอกสาร (ไม่มี = เอกสารใหม่) daily: หนังสือพิมพ์รายวันจาก Drive
 async function buildIssue(
   db,
-  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle }
+  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle, settingsOverride }
 ) {
   const id = existing?._id ?? issueId ?? new ObjectId();
   const counts = [];
@@ -222,6 +222,8 @@ async function buildIssue(
         // เวลาที่ Admin ตั้งตอนอัปโหลด > เวลาที่เคยเลื่อนไว้ > 05:00 ของวันนั้น
         publishAt: publishAt ?? existing?.publishAt ?? publishAtFor(issueDate),
         ...(issueTitle ? { issueTitle } : {}),
+        // ค่า Flipbook จากหน้าสร้าง (ไม่ส่งมา เช่นฉบับจาก Drive = คงค่าเดิม)
+        ...(settingsOverride ? { settingsOverride } : {}),
         pageCount,
         pages,
         cover,
@@ -347,6 +349,7 @@ async function processUpload(db, upload) {
         actor: { type: "user", id: upload.createdBy },
         publishAt: upload.publishAt,
         issueTitle: upload.issueTitle,
+        settingsOverride: upload.settingsOverride,
         sourceFile: {
           uploadId: upload._id,
           name: label,

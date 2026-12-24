@@ -177,6 +177,11 @@
     min-width: 0 !important;
 }
 
+/* แผ่นกระจก (liquid glass): ต้องมีสีหรือเนื้อหาอยู่ข้างหลังจึงจะเห็นผล */
+@utility glass {
+  @apply border border-white/60 bg-white/30 shadow-[inset_0_1px_0_rgb(255_255_255/70%),0_6px_20px_-8px_rgb(0_0_0/18%)] backdrop-blur-xl backdrop-saturate-150 dark:border-white/10 dark:bg-white/5;
+}
+
 /* ปุ่มแบบกระจก: พื้นโปร่งแสง + เบลอสิ่งที่อยู่ข้างหลัง
    ขอบไล่สีวาดด้วย ::before แล้ว mask เจาะกลางออก พื้นจึงโปร่งได้โดยเส้นไล่สีไม่ทะลุขึ้นมา */
 .gradient-border {

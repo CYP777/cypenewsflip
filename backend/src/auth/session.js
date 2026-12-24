@@ -41,7 +41,7 @@ export async function findSession(req) {
     revokedAt: null,
     expiresAt: { $gt: new Date() },
   })
-    .populate("userId", "email firstName lastName role status")
+    .populate("userId", "email userName firstName lastName avatarKey role status")
     .lean();
   if (!session?.userId || session.userId.status !== "active") return null;
   return session;

@@ -4,6 +4,10 @@ import { User } from "../models/index.js";
 export const upsertOAuthUser = (claims) =>
   User.findOneAndUpdate(
     { oauthSub: claims.sub },
-    { $set: { email: claims.email, firstName: claims.given_name, lastName: claims.family_name } },
+    {
+      $set: { email: claims.email },
+      // ชื่อจากองค์กรใช้เป็นค่าเริ่มต้นเท่านั้น หลังจากนั้นผู้ใช้แก้เองได้ (PATCH /api/auth/me)
+      $setOnInsert: { firstName: claims.given_name, lastName: claims.family_name },
+    },
     { upsert: true, returnDocument: "after", runValidators: true }
   );

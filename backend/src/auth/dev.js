@@ -5,6 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 export const DEV_USER = Object.freeze({
   id: "dev",
   email: "dev@localhost",
+  userName: "dev",
   firstName: "Dev",
   lastName: "",
   role: "admin",
