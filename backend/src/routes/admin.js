@@ -1,8 +1,9 @@
 import { Router } from "express";
 import crypto from "node:crypto";
+import { pipeline } from "node:stream/promises";
 import mongoose from "mongoose";
 import { AuditLog, Folder, Issue, Job, Upload } from "../models/index.js";
-import { copyObject, objectSize, signGet, signPut } from "../r2.js";
+import { copyObject, getObjectStream, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
 import foldersRouter from "./folders.js";
@@ -12,6 +13,8 @@ import membersRouter from "./members.js";
 const router = Router();
 const ISO_MONTH = /^\d{4}-\d{2}$/;
 const SIGNED_URL_TTL = Number(process.env.SIGNED_URL_TTL || 300);
+// ภาพต้นฉบับในตัวอย่างระหว่างรอประมวลผล: หน้าแก้ไขเปิดค้างไว้นานและโหลดภาพเมื่อพลิกถึง
+const SOURCE_URL_TTL = 3600;
 const STATUSES = new Set(["ready", "unpublished"]);
 
 // อัปโหลดจากหน้า Admin: PDF + รูปภาพ รวมไม่เกิน 100MB ต่อฉบับ (จำนวนหน้ารวม worker ตรวจ ไม่เกิน 200)
@@ -396,6 +399,7 @@ const ownUpload = (req) => ({ _id: req.params.id, createdBy: req.member.id, dele
 
 // GET /api/admin/uploads/:id  ข้อมูลสำหรับหน้าแก้ไข (ของตัวเองเท่านั้น)
 // slug = null ถ้าผู้อ่านยังเปิดไม่ได้, pages ว่าง = ยังประมวลผลไม่เสร็จ
+// sources: ไฟล์ต้นฉบับตามลำดับ ใช้ทำตัวอย่างเมื่อยังไม่มี pages (url = null คือ PDF ให้ขอจาก /files/:index)
 router.get("/uploads/:id", async (req, res, next) => {
   try {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
@@ -412,6 +416,14 @@ router.get("/uploads/:id", async (req, res, next) => {
       editor: upload.editor ?? null,
       slug: published ? issueSlug(issue) : null,
       viewer: req.member.label,
+      sources: issue?.pages?.length
+        ? []
+        : await Promise.all(
+            upload.files.map(async (f) => ({
+              type: f.type,
+              url: f.type === "application/pdf" ? null : await signGet(f.key, SOURCE_URL_TTL),
+            }))
+          ),
       pages: await Promise.all(
         (issue?.pages ?? []).map(async (p) => ({
           pageNo: p.pageNo,
@@ -423,6 +435,23 @@ router.get("/uploads/:id", async (req, res, next) => {
       ),
     });
   } catch (e) {
+    next(e);
+  }
+});
+
+// GET /api/admin/uploads/:id/files/:index  PDF ต้นฉบับ (ของตัวเองเท่านั้น)
+// ส่งผ่าน API เพราะ pdf.js ต้องอ่านเนื้อไฟล์ แต่ CORS ของ bucket เปิดให้เบราว์เซอร์แค่ PUT
+router.get("/uploads/:id/files/:index", async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    const upload = await Upload.findOne(ownUpload(req), { files: 1 }).lean();
+    const file = /^\d+$/.test(req.params.index) ? upload?.files[Number(req.params.index)] : null;
+    if (file?.type !== "application/pdf") return res.status(404).json({ error: "not_found" });
+    const { body, size } = await getObjectStream(file.key);
+    res.set({ "Content-Type": "application/pdf", "Content-Length": String(size) });
+    await pipeline(body, res);
+  } catch (e) {
+    if (res.headersSent) return res.destroy(); // ผู้ใช้ปิดหน้า หรือ R2 หลุดกลางทาง
     next(e);
   }
 });

@@ -22,7 +22,7 @@ async function request(path, { method = "GET", body } = {}, retried = false) {
     err.status = res.status;
     throw err;
   }
-  return res.json();
+  return res.headers.get("Content-Type")?.startsWith("application/pdf") ? res.blob() : res.json();
 }
 
 const get = (path) => request(path);
@@ -75,11 +75,13 @@ export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort,
       ...(title && { title }),
     })}`
   );
-// ข้อมูลสำหรับหน้าแก้ไข -> { ...งานอัปโหลด, toolbarPosition, slug, viewer, pages }
+// ข้อมูลสำหรับหน้าแก้ไข -> { ...งานอัปโหลด, toolbarPosition, design, editor, slug, viewer, pages, sources }
 export const getUpload = (id) => get(`/api/admin/uploads/${encodeURIComponent(id)}`);
 export const getUploadPageUrl = (id, pageNo, size = "read") =>
   get(`/api/admin/uploads/${encodeURIComponent(id)}/pages/${pageNo}?size=${size}`).then((r) => r.url);
-// changes: { folderId?, issueTitle?, category?, settings? }
+// PDF ต้นฉบับ -> Blob
+export const getUploadFile = (id, index) => get(`/api/admin/uploads/${encodeURIComponent(id)}/files/${index}`);
+// changes: { folderId?, issueTitle?, category?, settings?, editor? }
 export const updateUpload = (id, changes) =>
   request(`/api/admin/uploads/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });
 // order: sourceNo ของทุกหน้าตามลำดับใหม่ (จาก getUpload().pages)

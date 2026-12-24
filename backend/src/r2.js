@@ -46,6 +46,12 @@ export async function objectSize(key) {
   }
 }
 
+// อ่านไฟล์เป็น stream -> { body, size }
+export async function getObjectStream(key) {
+  const res = await client.send(new GetObjectCommand({ Bucket: Bucket(), Key: key }));
+  return { body: res.Body, size: res.ContentLength };
+}
+
 // คัดลอกไฟล์ภายใน bucket (ทำบน R2 เอง ไม่ต้องดาวน์โหลดผ่าน API)
 export async function copyObject(from, to) {
   await client.send(new CopyObjectCommand({ Bucket: Bucket(), CopySource: `${Bucket()}/${from}`, Key: to }));

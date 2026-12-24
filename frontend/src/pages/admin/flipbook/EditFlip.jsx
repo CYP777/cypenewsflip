@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { getUpload, getUploadPageUrl, listUploads, updateUpload } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
 import { editPath } from "@/lib/issue";
+import { loadSourcePreview } from "@/lib/sourcePreview";
 import { cn } from "@/lib/utils";
 import DeviceToggle from "./device/DeviceToggle";
 import { DEVICES } from "./device/devices";
@@ -232,7 +233,7 @@ function Editor({ upload, onProcessing }) {
             <PanelToggle open={panelOpen} onToggle={() => setPanelOpen((o) => !o)} />
             <div className={cn("mx-auto h-full overflow-hidden", DEVICES.find((d) => d.id === device).width)}>
               {upload.pages.length === 0 && upload.status !== "failed" ? (
-                <PreviewMessage>ไฟล์กำลังประมวลผล ตัวอย่างจะแสดงเมื่อเสร็จแล้ว</PreviewMessage>
+                <SourcePreview upload={upload} device={device} toolbarPosition={toolbarPosition} design={form} />
               ) : upload.pages.length > 0 ? (
                 <Flipbook
                   key={`${device}:${upload.version}`}
@@ -260,5 +261,44 @@ function Editor({ upload, onProcessing }) {
 function PreviewMessage({ children }) {
   return (
     <p className="grid h-full place-items-center rounded-2xl bg-muted p-6 text-center text-muted-foreground">{children}</p>
+  );
+}
+
+// ตัวอย่างจากไฟล์ต้นฉบับระหว่างรอ worker (แปลงเสร็จแล้วหน้านี้เปลี่ยนไปใช้ภาพจริงเอง)
+function SourcePreview({ upload, device, toolbarPosition, design }) {
+  const [sources] = useState(upload.sources);
+  const [preview, setPreview] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let loaded;
+    loadSourcePreview(upload.id, sources)
+      .then((p) => {
+        if (cancelled) return p.destroy();
+        loaded = p;
+        setPreview(p);
+      })
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+      loaded?.destroy();
+    };
+  }, [upload.id, sources]);
+
+  if (failed) return <PreviewMessage>แสดงตัวอย่างจากไฟล์ต้นฉบับไม่ได้ ตัวอย่างจะขึ้นเมื่อประมวลผลเสร็จ</PreviewMessage>;
+  if (!preview) return <PreviewMessage>กำลังโหลดตัวอย่าง…</PreviewMessage>;
+  return (
+    <Flipbook
+      key={device}
+      device={device}
+      issueId={upload.id}
+      issueDate={upload.issueDate}
+      pages={preview.pages}
+      viewer={upload.viewer}
+      toolbarPosition={toolbarPosition}
+      design={design}
+      getPageUrl={preview.getPageUrl}
+    />
   );
 }
