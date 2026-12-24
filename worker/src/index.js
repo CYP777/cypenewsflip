@@ -317,7 +317,7 @@ async function claimUpload(db, id, { force = false } = {}) {
   return db
     .collection("uploads")
     .findOneAndUpdate(
-      { _id: id, ...claimable },
+      { _id: id, deletedAt: null, ...claimable }, // ไม่ทำไฟล์ที่อยู่ในถังขยะ (กู้คืนแล้วรอบถัดไปหยิบไปทำต่อ)
       { $set: { status: "processing", startedAt: new Date(), error: null } },
       { returnDocument: "after" }
     );

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
-import { ArrowDownToLine, ArrowUpDown, Bolt, ChartPie, ChevronLeft, EllipsisVertical, FileText, Folder as FolderIcon, FolderOutput, FolderPlus, Funnel, LayoutGrid, List, Pencil, RefreshCw, RotateCcw, SearchIcon, Share2, Trash2, UnlockIcon } from "lucide-react";
-import { createFolder, deleteFolder, listFolders, listUploads, moveUpload, renameFolder } from "@/api";
+import { ArrowDownToLine, ArrowUpDown, Bolt, ChartPie, ChevronLeft, EllipsisVertical, FileText, Folder as FolderIcon, FolderOutput, FolderPlus, Funnel, LayoutGrid, List, Lock, Pencil, RefreshCw, RotateCcw, SearchIcon, Share2, Trash2, UnlockIcon } from "lucide-react";
+import { createFolder, deleteFolder, deleteUpload, listFolders, listUploads, moveUpload, renameFolder, restoreUpload, updateIssue } from "@/api";
 import { TabBar } from "@/components/admin/TabBar";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,12 +30,6 @@ import { ListPagination } from "@/components/admin/ListPagination";
 import PageOrderDialog from "./PageOrderDialog";
 
 const PAGE_SIZE = 10;
-
-// สถานะที่ worker ยังทำไม่เสร็จ (ยังแก้ไขหน้าไม่ได้)
-const PENDING_TEXT = {
-  queued: "รอประมวลผล ยังแก้ไขหน้าไม่ได้",
-  processing: "กำลังประมวลผล ยังแก้ไขหน้าไม่ได้",
-};
 
 function EditLink({ upload, ...props }) {
   const { pathname, search } = useLocation();
@@ -231,7 +225,14 @@ export default function Folder() {
       </div>
       <section id={`panel-${subTab}`} role="tabpanel" aria-labelledby={`tab-${subTab}`} className="flex flex-col gap-4">
         {subTab === "trash" ? (
-          <UploadList key="trash" trash />
+          <>
+            <UploadList key="trash" trash refreshKey={refreshKey} onChanged={refresh} />
+            <p className="text-center text-xs text-muted-foreground">
+              รู้หรือไม่? ไฟล์ที่กู้คืนจะยังจำกัดการเข้าถึงอยู่ เปิดการเข้าถึงได้จากเมนูของไฟล์ในแท็บ “ไฟล์ของฉัน”
+              <br />
+              ส่วนไฟล์ที่ลบตอนรอประมวลผลจะกลับไปรอคิว และเผยแพร่ตามเวลาที่ตั้งไว้เมื่อประมวลผลเสร็จ
+            </p>
+          </>
         ) : (
           <>
             {foldersError && (
@@ -465,8 +466,48 @@ function FolderDialog({ mode, folder, onClose, onDone }) {
   );
 }
 
-// เมนู ⋮ ของไฟล์: ย้ายไปโฟลเดอร์อื่น หรือนำออกจากโฟลเดอร์
-function MoveMenu({ upload, folders, disabled, onMove }) {
+const FILE_ERRORS = {
+  upload_in_progress: "ไฟล์นี้กำลังประมวลผล กรุณาลองใหม่เมื่อเสร็จแล้ว",
+  not_found: "ไม่พบไฟล์นี้แล้ว",
+};
+const fileErrorText = (err) => FILE_ERRORS[err.message] ?? "กรุณาลองใหม่";
+
+function DeleteFileDialog({ upload, onClose, onDeleted }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const deleteFile = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await deleteUpload(upload.id);
+      onDeleted();
+    } catch (err) {
+      setError(`ลบไฟล์ไม่สำเร็จ ${fileErrorText(err)}`);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent>
+        <DialogTitle>ลบไฟล์</DialogTitle>
+        <DialogDescription className="wrap-break-word">
+          ลบ “{issueLabel(upload)}” ใช่ไหม ไฟล์จะย้ายไปถังขยะ และผู้อ่านจะเปิดเอกสารนี้ไม่ได้อีก
+        </DialogDescription>
+        {error && <p role="alert" className="text-destructive">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>ยกเลิก</DialogClose>
+          <Button type="button" variant="destructive" disabled={busy} onClick={deleteFile}>ลบไฟล์</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// เมนู ⋮ ของไฟล์: จำกัด/เปิดการเข้าถึง ลบ ย้ายไปโฟลเดอร์อื่น หรือนำออกจากโฟลเดอร์
+function FileMenu({ upload, folders, disabled, onMove, onRestrict, onDelete }) {
+  const restricted = upload.issueStatus === "unpublished";
   const targets = folders.filter((f) => f.id !== upload.folderId);
   return (
     <DropdownMenu>
@@ -476,6 +517,17 @@ function MoveMenu({ upload, folders, disabled, onMove }) {
         <EllipsisVertical />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>ตัวเลือกอื่น</DropdownMenuLabel>
+          <DropdownMenuItem disabled={!upload.issueStatus} onClick={() => onRestrict(upload, !restricted)}>
+            {restricted ? <UnlockIcon /> : <Lock />}
+            <span className="truncate">{restricted ? "เปิดการเข้าถึง" : "จำกัดการเข้าถึง"}</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" disabled={upload.status === "processing"} onClick={() => onDelete(upload)}>
+            <Trash2 />
+            <span className="truncate">ลบไฟล์</span>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
         <DropdownMenuGroup>
           <DropdownMenuLabel>ย้ายไปโฟลเดอร์</DropdownMenuLabel>
           {targets.map((f) => (
@@ -506,8 +558,9 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [moving, setMoving] = useState(false);
-  const [moveError, setMoveError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [deleting, setDeleting] = useState(null); // ไฟล์ที่กำลังยืนยันการลบ
   const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
 
   useEffect(() => {
@@ -530,26 +583,34 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
     };
   }, [page, trash, folder, sort, filters, refreshKey]);
 
-  const move = async (id, target) => {
-    setMoving(true);
-    setMoveError(false);
+  const runAction = async (action, failText) => {
+    setBusy(true);
+    setActionError("");
     try {
-      await moveUpload(id, target);
-    } catch {
-      setMoveError(true);
+      await action();
+    } catch (err) {
+      setActionError(`${failText} ${fileErrorText(err)}`);
     } finally {
-      setMoving(false);
+      setBusy(false);
       onChanged(); // โหลดรายการและจำนวนไฟล์ในโฟลเดอร์ใหม่
     }
   };
+  const move = (id, target) => runAction(() => moveUpload(id, target), "ย้ายไฟล์ไม่สำเร็จ");
+  const restoreFile = (upload) => runAction(() => restoreUpload(upload.id), "กู้คืนไฟล์ไม่สำเร็จ");
+  // จำกัด = ถอนการเผยแพร่ ผู้อ่านเปิดไม่ได้จนกว่าจะเปิดการเข้าถึงอีกครั้ง
+  const restrictFile = (upload, restricted) =>
+    runAction(
+      () => updateIssue(upload.issueId, { status: restricted ? "unpublished" : "ready" }),
+      "เปลี่ยนการเข้าถึงไม่สำเร็จ"
+    );
 
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
   return (
     <div className="mx-auto w-full max-w-7xl">
-      {moveError && (
+      {actionError && (
         <Alert variant="destructive" className="mb-2">
-          <AlertTitle>ย้ายไฟล์ไม่สำเร็จ กรุณาลองใหม่</AlertTitle>
+          <AlertTitle>{actionError}</AlertTitle>
         </Alert>
       )}
       {error ? (
@@ -605,7 +666,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                   )}
                 </div>
                 <div className="relative z-10">
-                  <MoveMenu upload={u} folders={folders} disabled={moving} onMove={move} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDelete={setDeleting} />
                 </div>
               </div>
             </Card>
@@ -614,7 +675,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
       ) : (
         <div aria-busy={loading} className={`flex flex-col gap-2 ${loading ? "opacity-60" : ""}`}>
           {data.items.map((u) => (
-            <Card key={u.id} className={`relative flex-row items-center gap-4 px-4 ${trash ? "" : "transition-colors hover:bg-brand/5"}`}>
+            <Card key={u.id} className={`relative flex-row items-center gap-4 px-4 has-[>img:first-child]:pt-(--card-spacing) *:[img:first-child]:rounded-sm ${trash ? "" : "transition-colors hover:bg-brand/5"}`}>
               {u.coverThumbUrl ? (
                 <img
                   src={u.coverThumbUrl}
@@ -630,22 +691,38 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
               <CardHeader className="min-w-0 flex-1 px-0">
                 <CardTitle className="truncate">{trash ? issueLabel(u) : <CardLink upload={u} />}</CardTitle>
                 <CardDescription>สร้างเมื่อ {formatDateTime(u.createdAt)}</CardDescription>
-                <Badge className="bg-brand/30 text-brand">
-                  <UnlockIcon />
-                  การเข้าถึงแบบเปิด
-                </Badge>
-                {PENDING_TEXT[u.status] && <CardDescription>{PENDING_TEXT[u.status]}</CardDescription>}
+                {u.issueStatus === "unpublished" ? (
+                  <Badge className="bg-muted text-muted-foreground">
+                    <Lock />
+                    จำกัดการเข้าถึง
+                  </Badge>
+                ) : (
+                  <Badge className="bg-brand/30 text-brand">
+                    <UnlockIcon />
+                    การเข้าถึงแบบเปิด
+                  </Badge>
+                )}
                 {u.status === "failed" && u.error && (
                   <CardDescription className="text-destructive">{u.error}</CardDescription>
                 )}
               </CardHeader>
               <CardContent className="flex items-center">
+                {trash && (
+                  <Button
+                    variant="ghost"
+                    disabled={busy || loading}
+                    aria-label={`กู้คืน ${issueLabel(u)}`}
+                    onClick={() => restoreFile(u)}
+                  >
+                    <RotateCcw />กู้คืน
+                  </Button>
+                )}
                 {!trash && <CardAction className="relative z-10 flex items-center">
                   <Button variant="ghost" nativeButton={false} render={<EditLink upload={u} />}><Bolt />ปรับแต่ง</Button>
                   <Button
                     variant="ghost"
                     aria-haspopup="dialog"
-                    disabled={!u.pageCount || Boolean(PENDING_TEXT[u.status])}
+                    disabled={!u.pageCount}
                     onClick={() => setOrdering(u)}
                   >
                     <Pencil />แก้ไขหน้า
@@ -653,7 +730,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                   <Button variant="ghost"><ArrowDownToLine />ดาวน์โหลด</Button>
                   <Button variant="ghost"><Share2 />แชร์</Button>
                   <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
-                  <MoveMenu upload={u} folders={folders} disabled={moving} onMove={move} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDelete={setDeleting} />
                 </CardAction>}
               </CardContent>
             </Card>
@@ -662,6 +739,16 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
       )}
 
       <ListPagination className="mt-2" page={page} totalPages={totalPages} onChange={setPage} disabled={loading} />
+      {deleting && (
+        <DeleteFileDialog
+          upload={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            onChanged();
+          }}
+        />
+      )}
       {ordering && (
         <PageOrderDialog
           upload={ordering}

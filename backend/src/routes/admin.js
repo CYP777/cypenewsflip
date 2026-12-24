@@ -377,13 +377,21 @@ router.get("/uploads", async (req, res, next) => {
         .lean(),
       Upload.countDocuments(filter),
     ]);
-    // ภาพปกมาจากฉบับที่งานนี้สร้าง (ยังไม่เสร็จ/ล้มเหลว = ยังไม่มีปก -> null)
-    const issues = await Issue.find({ _id: { $in: list.map((u) => u.issueId) } }, { "cover.thumb": 1 }).lean();
-    const thumbs = new Map(issues.map((it) => [String(it._id), it.cover?.thumb]));
+    // ภาพปกและสถานะการเผยแพร่มาจากฉบับที่งานนี้สร้าง (ยังไม่เสร็จ/ล้มเหลว = ยังไม่มีฉบับ -> null)
+    const issues = await Issue.find(
+      { _id: { $in: list.map((u) => u.issueId) } },
+      { "cover.thumb": 1, status: 1 }
+    ).lean();
+    const byId = new Map(issues.map((it) => [String(it._id), it]));
     const items = await Promise.all(
       list.map(async (u) => {
-        const thumb = thumbs.get(String(u.issueId));
-        return { ...uploadSummary(u), coverThumbUrl: thumb ? await signGet(thumb, SIGNED_URL_TTL) : null };
+        const issue = byId.get(String(u.issueId));
+        const thumb = issue?.cover?.thumb;
+        return {
+          ...uploadSummary(u),
+          issueStatus: issue?.status ?? null,
+          coverThumbUrl: thumb ? await signGet(thumb, SIGNED_URL_TTL) : null,
+        };
       })
     );
     res.json({ items, total, page, limit });
@@ -528,6 +536,63 @@ router.patch("/uploads/:id", async (req, res, next) => {
       });
     }
     res.json(uploadSummary({ ...before, ...set }));
+  } catch (e) {
+    next(e);
+  }
+});
+
+// DELETE /api/admin/uploads/:id  ย้ายไปถังขยะ (ของตัวเองเท่านั้น) และถอนการเผยแพร่ฉบับ ผู้อ่านจึงเปิดไม่ได้อีก
+router.delete("/uploads/:id", async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    const upload = await Upload.findOne(ownUpload(req), { issueId: 1, status: 1 }).lean();
+    if (!upload) return res.status(404).json({ error: "not_found" });
+    // worker กำลังสร้างฉบับอยู่ ถ้าลบตอนนี้ฉบับจะถูกเผยแพร่ทีหลังทั้งที่ไฟล์อยู่ในถังขยะ
+    // ยังรอคิวอยู่ลบได้ worker ไม่หยิบไฟล์ในถังขยะ
+    if (upload.status === "processing") return res.status(409).json({ error: "upload_in_progress" });
+
+    // ถอนการเผยแพร่ก่อน: ถ้าล้มกลางทาง ไฟล์ยังอยู่ในรายการและลบซ้ำได้
+    // ฉบับที่ถูกแทนที่ด้วยไฟล์อื่นไปแล้วไม่ต้องถอน
+    const issue = await Issue.findOneAndUpdate(
+      { _id: upload.issueId, "sourceFile.uploadId": upload._id, status: "ready" },
+      { $set: { status: "unpublished" } },
+      { projection: { status: 1 } }
+    ).lean();
+    if (issue) await audit(req, "issue.unpublished", issue._id, { status: issue.status }, { status: "unpublished" });
+
+    const deletedAt = new Date();
+    const deleted = await Upload.updateOne(
+      { ...ownUpload(req), status: { $ne: "processing" } },
+      { $set: { deletedAt } }
+    );
+    if (!deleted.matchedCount) return res.status(409).json({ error: "upload_in_progress" });
+    await audit(req, "upload.trashed", upload.issueId, { deletedAt: null }, { uploadId: String(upload._id), deletedAt });
+    res.json({ id: upload._id });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/admin/uploads/:id/restore  นำออกจากถังขยะ (ของตัวเองเท่านั้น) กลับไปโฟลเดอร์เดิม
+// ฉบับยังถอนการเผยแพร่อยู่ เจ้าของต้องเปิดการเข้าถึงเอง เอกสารจึงไม่กลับไปเผยแพร่โดยไม่ตั้งใจ
+// ไฟล์ที่ลบตอนรอคิวยังไม่มีฉบับ: กลับไปรอคิวและเผยแพร่ตามเวลาที่ตั้งไว้เดิม
+router.post("/uploads/:id/restore", async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    const before = await Upload.findOneAndUpdate(
+      { ...ownUpload(req), deletedAt: { $ne: null } },
+      { $set: { deletedAt: null } },
+      { returnDocument: "before" }
+    ).lean();
+    if (!before) return res.status(404).json({ error: "not_found" });
+    await audit(
+      req,
+      "upload.restored",
+      before.issueId,
+      { uploadId: String(before._id), deletedAt: before.deletedAt },
+      { deletedAt: null }
+    );
+    res.json(uploadSummary({ ...before, deletedAt: null }));
   } catch (e) {
     next(e);
   }

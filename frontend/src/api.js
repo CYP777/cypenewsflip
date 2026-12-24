@@ -87,6 +87,12 @@ export const updateUpload = (id, changes) =>
 // order: sourceNo ของทุกหน้าตามลำดับใหม่ (จาก getUpload().pages)
 export const reorderUploadPages = (id, order) =>
   request(`/api/admin/uploads/${encodeURIComponent(id)}/page-order`, { method: "PUT", body: { order } });
+// ย้ายไปถังขยะและถอนการเผยแพร่
+export const deleteUpload = (id) =>
+  request(`/api/admin/uploads/${encodeURIComponent(id)}`, { method: "DELETE", body: {} });
+// นำออกจากถังขยะ (ยังไม่เผยแพร่จนกว่าจะเปิดการเข้าถึง)
+export const restoreUpload = (id) =>
+  request(`/api/admin/uploads/${encodeURIComponent(id)}/restore`, { method: "POST", body: {} });
 export const moveUpload = (id, folderId) => updateUpload(id, { folderId });
 // โฟลเดอร์ของผู้ใช้คนนี้ -> [{ id, name, fileCount }]
 export const listFolders = () => get("/api/admin/folders");
