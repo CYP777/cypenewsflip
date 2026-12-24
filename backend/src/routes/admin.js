@@ -5,6 +5,7 @@ import { AuditLog, Issue, Job, Upload } from "../models/index.js";
 import { copyObject, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
+import membersRouter from "./members.js";
 
 const router = Router();
 const ISO_MONTH = /^\d{4}-\d{2}$/;
@@ -52,6 +53,8 @@ router.use((req, res, next) => {
   if (req.method === "GET" || req.is("application/json")) return next();
   res.status(415).json({ error: "json_required" });
 });
+
+router.use("/members", membersRouter);
 
 const audit = (req, action, issueId, before, after) =>
   AuditLog.create({
