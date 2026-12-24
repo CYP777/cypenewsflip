@@ -10,6 +10,7 @@ import CreateFlip from "./pages/admin/flipbook/CreateFlip.jsx";
 import Home from "./pages/admin/dashboard/Home.jsx";
 import Folder from "./pages/admin/dashboard/Folder.jsx";
 import UserProfile from "./pages/admin/profile/Profile.jsx";
+import MemberManagement from "./pages/admin/memberManagement/MemberManagement.jsx";
 import "./App.css";
 
 // เว็บเดิมลิงก์เข้ามาได้ที่ / (ฉบับล่าสุด) หรือ /issues/YYYY-MM-DD (หนังสือพิมพ์รายวัน)
@@ -24,6 +25,7 @@ export default function App() {
           <Route path="folder" element={<Folder />} />
         </Route>
         <Route path="admin/profile" element={<UserProfile />} />
+        <Route path="admin/membermanagement" element={<MemberManagement />} />
         <Route path="admin/create" element={<CreateFlip />} />
         {/* หน้าสำหรับฝังผ่าน iframe ในเว็บอื่น: มีแต่ Flipbook ไม่มี Navbar */}
         <Route path="embed/:id" element={<Embed />} />

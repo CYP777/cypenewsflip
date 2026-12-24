@@ -63,6 +63,10 @@ export const listUploads = (page = 1, limit = 10, { trash = false } = {}) =>
 // ฉบับที่แก้ไขล่าสุดทีละหน้า source: "drive" | "upload" | undefined (ทั้งหมด) -> { items, total, page, limit }
 export const listRecentIssues = (page = 1, limit = 10, { source } = {}) =>
   get(`/api/admin/recent?${new URLSearchParams({ page, limit, ...(source && { source }) })}`);
+// สมาชิกทีละหน้า (เฉพาะ admin) filters: { status, role, q } -> { items, total, counts, page, limit }
+export const listMembers = (page = 1, limit = 10, filters = {}) =>
+  get(`/api/admin/members?${new URLSearchParams({ page, limit, ...filters })}`);
+export const updateMember = (id, changes) => request(`/api/admin/members/${id}`, { method: "PATCH", body: changes });
 // ขอ signed URL ของไฟล์เดียว -> { key, putUrl }
 export const requestUploadUrl = (file) => request("/api/admin/upload-files", { method: "POST", body: file });
 // รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker แปลงเป็นฉบับ
