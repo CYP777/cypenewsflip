@@ -475,7 +475,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, error: actionError, move, restore: restoreFile, restrict: restrictFile, download, downloadingId } = useFileActions(onChanged);
+  const { busy, error: actionError, move, restore: restoreFile, restrict: restrictFile, download, downloadCover, downloadingId } = useFileActions(onChanged);
   const [deleting, setDeleting] = useState(null); // ไฟล์ที่กำลังยืนยันการลบ
   const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
   const [sharing, setSharing] = useState(null); // ไฟล์ที่กำลังแชร์
@@ -562,7 +562,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                   )}
                 </div>
                 <div className="relative z-10">
-                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDelete={setDeleting} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDownloadCover={downloadCover} onDelete={setDeleting} />
                 </div>
               </div>
             </Card>
@@ -618,7 +618,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                     <Share2 />แชร์
                   </Button>
                   <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
-                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDelete={setDeleting} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDownloadCover={downloadCover} onDelete={setDeleting} />
                 </CardAction>}
               </CardContent>
             </Card>

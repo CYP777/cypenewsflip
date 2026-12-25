@@ -150,7 +150,6 @@ const toSummary = async (it) => ({
   lastError: it.lastError ?? null,
   updatedAt: it.updatedAt,
   coverThumbUrl: it.cover?.thumb ? await signGet(it.cover.thumb, SIGNED_URL_TTL) : null,
-  coverLargeUrl: it.cover?.large ? await signGet(it.cover.large, SIGNED_URL_TTL) : null,
 });
 
 const SUMMARY_FIELDS = {
@@ -167,7 +166,6 @@ const SUMMARY_FIELDS = {
   lastError: 1,
   updatedAt: 1,
   "cover.thumb": 1,
-  "cover.large": 1,
   "sourceFile.uploadId": 1,
 };
 
@@ -304,6 +302,19 @@ router.get("/recent", async (req, res, next) => {
       })
     );
     res.json({ items, total, page, limit });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// GET /api/admin/issues/:id/cover  ลิงก์ดาวน์โหลดภาพปกขนาดใหญ่ไปขึ้นเว็บไซต์ (ฉบับของทุกคน รวมที่ยังไม่เผยแพร่) -> { url }
+router.get("/issues/:id/cover", async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    const issue = await Issue.findById(req.params.id, { issueTitle: 1, issueDate: 1, "cover.large": 1 }).lean();
+    if (!issue?.cover?.large) return res.status(404).json({ error: "not_found" });
+    res.set("Cache-Control", "no-store");
+    res.json({ url: await signGet(issue.cover.large, SIGNED_URL_TTL, `${issueLabel(issue)}-cover.webp`) });
   } catch (e) {
     next(e);
   }

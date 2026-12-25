@@ -53,7 +53,6 @@ const toListItem = async (it) => ({
   category: it.category ?? null,
   pageCount: it.pageCount,
   coverThumbUrl: await signGet(it.cover.thumb, SIGNED_URL_TTL),
-  coverLargeUrl: await signGet(it.cover.large, SIGNED_URL_TTL),
 });
 
 // GET /api/issues?month=2026-11&category=...&limit=100

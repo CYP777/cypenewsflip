@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getUploadDownload, moveFile, restoreUpload, updateIssue } from "@/api";
+import { getIssueCover, getUploadDownload, moveFile, restoreUpload, updateIssue } from "@/api";
 
 const FILE_ERRORS = {
   upload_in_progress: "ไฟล์นี้กำลังประมวลผล กรุณาลองใหม่เมื่อเสร็จแล้ว",
@@ -37,11 +37,11 @@ export function useFileActions(onChanged) {
     );
 
   // ครั้งแรกของไฟล์ที่ต้องรวมหน้าอาจใช้เวลาสักครู่
-  const download = async (upload) => {
+  const runDownload = async (upload, getLink) => {
     setDownloadingId(upload.id);
     setError("");
     try {
-      const { url } = await getUploadDownload(upload.id);
+      const { url } = await getLink();
       location.assign(url); // ลิงก์สั่งให้บันทึกเป็นไฟล์ หน้านี้จึงไม่เปลี่ยน
     } catch (err) {
       setError(`ดาวน์โหลดไม่สำเร็จ ${fileErrorText(err)}`);
@@ -50,5 +50,8 @@ export function useFileActions(onChanged) {
     }
   };
 
-  return { busy, error, move, restore, restrict, download, downloadingId };
+  const download = (upload) => runDownload(upload, () => getUploadDownload(upload.id));
+  const downloadCover = (upload) => runDownload(upload, () => getIssueCover(upload.issueId));
+
+  return { busy, error, move, restore, restrict, download, downloadCover, downloadingId };
 }

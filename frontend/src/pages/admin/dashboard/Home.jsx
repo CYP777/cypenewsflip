@@ -92,7 +92,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, error: actionError, move, restrict, download, downloadingId } = useFileActions(onChanged);
+  const { busy, error: actionError, move, restrict, download, downloadCover, downloadingId } = useFileActions(onChanged);
   const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "delete", file }
   const closeDialog = () => setDialog(null);
   const closeAndRefresh = () => {
@@ -213,6 +213,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
                       disabled={busy}
                       onMove={move}
                       onRestrict={restrict}
+                      onDownloadCover={downloadCover}
                       onDelete={(file) => setDialog({ type: "delete", file })}
                     />
                   </CardAction>

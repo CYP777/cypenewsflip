@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
-import { ArrowDownToLine, EllipsisVertical, Folder as FolderIcon, FolderOutput, Lock, Trash2, UnlockIcon } from "lucide-react";
+import { ArrowDownToLine, EllipsisVertical, Folder as FolderIcon, FolderOutput, ImageDown, Lock, Trash2, UnlockIcon } from "lucide-react";
 import { deleteUpload } from "@/api";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,8 +82,8 @@ export function DeleteFileDialog({ upload, onClose, onDeleted }) {
   );
 }
 
-// เมนู ⋮ ของไฟล์ (ลบได้เฉพาะไฟล์ที่ตัวเองอัปโหลด): จำกัด/เปิดการเข้าถึง ลบ ย้ายไปโฟลเดอร์อื่น หรือนำออกจากโฟลเดอร์
-export function FileMenu({ upload, folders = [], disabled, onMove, onRestrict, onDelete }) {
+// เมนู ⋮ ของไฟล์ (ลบได้เฉพาะไฟล์ที่ตัวเองอัปโหลด): จำกัด/เปิดการเข้าถึง ดาวน์โหลดปก ลบ ย้ายไปโฟลเดอร์อื่น หรือนำออกจากโฟลเดอร์
+export function FileMenu({ upload, folders = [], disabled, onMove, onRestrict, onDownloadCover, onDelete }) {
   const restricted = upload.issueStatus === "unpublished";
   const targets = folders.filter((f) => f.id !== upload.folderId);
   return (
@@ -99,6 +99,10 @@ export function FileMenu({ upload, folders = [], disabled, onMove, onRestrict, o
           <DropdownMenuItem disabled={!upload.issueStatus} onClick={() => onRestrict(upload, !restricted)}>
             {restricted ? <UnlockIcon /> : <Lock />}
             <span className="truncate">{restricted ? "เปิดการเข้าถึง" : "จำกัดการเข้าถึง"}</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!upload.issueStatus} onClick={() => onDownloadCover(upload)}>
+            <ImageDown />
+            <span className="truncate">ดาวน์โหลดปก</span>
           </DropdownMenuItem>
           {isOwnUpload(upload) && (
             <DropdownMenuItem variant="destructive" disabled={upload.status === "processing"} onClick={() => onDelete(upload)}>

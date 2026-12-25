@@ -91,6 +91,8 @@ export const getUploadPage = (id, pageNo, size = "read") =>
 export const getUploadFile = (id, index) => get(`/api/admin/uploads/${encodeURIComponent(id)}/files/${index}`);
 // ลิงก์ดาวน์โหลด PDF รวมทุกหน้า -> { url }
 export const getUploadDownload = (id) => get(`/api/admin/uploads/${encodeURIComponent(id)}/download`);
+// ลิงก์ดาวน์โหลดภาพปกขนาดใหญ่ (WebP) -> { url }
+export const getIssueCover = (issueId) => get(`/api/admin/issues/${encodeURIComponent(issueId)}/cover`);
 // changes: { folderId?, issueTitle?, category?, settings?, editor? }
 export const updateUpload = (id, changes) =>
   request(`/api/admin/uploads/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });
