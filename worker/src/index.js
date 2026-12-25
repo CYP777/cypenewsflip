@@ -16,6 +16,7 @@ import { ObjectId } from "mongodb";
 
 import { getDB, closeDB, ensureIndexes } from "./db.js";
 import { downloadObject, putObject } from "./r2.js";
+import { encryptPage, newEncKey } from "./pageCrypto.js";
 import { notify } from "./telegram.js";
 import { parseThaiFileName, publishAtFor, todayInBangkok } from "./dates.js";
 
@@ -174,6 +175,7 @@ async function buildIssue(
   // แต่ละเวอร์ชันอยู่คนละโฟลเดอร์ ไฟล์เวอร์ชันเก่าไม่ถูกเขียนทับ (ใช้เป็นประวัติ)
   const version = (existing?.version || 0) + 1;
   const prefix = `issues/${id}/v${version}`;
+  const encKey = newEncKey();
   const pages = [];
   let cover;
 
@@ -191,12 +193,13 @@ async function buildIssue(
     const img = sharp(png);
     const meta = await img.metadata();
     const images = {
-      zoom: `${prefix}/pages/${n}-zoom.webp`,
-      read: `${prefix}/pages/${n}-read.webp`,
+      zoom: `${prefix}/pages/${n}-zoom.bin`,
+      read: `${prefix}/pages/${n}-read.bin`,
       thumb: `${prefix}/pages/${n}-thumb.webp`,
     };
-    await putObject(images.zoom, await webp(img, ZOOM_WIDTH), "image/webp");
-    await putObject(images.read, await webp(img, READ_WIDTH), "image/webp");
+    // ภาพที่อ่านเนื้อหาได้เข้ารหัสไว้ ส่วนภาพย่อและปกแสดงด้วย <img> ตามปกติ
+    for (const [size, width] of [["zoom", ZOOM_WIDTH], ["read", READ_WIDTH]])
+      await putObject(images[size], encryptPage(encKey, images[size], await webp(img, width)), "application/octet-stream");
     await putObject(images.thumb, await webp(img, THUMB_WIDTH), "image/webp");
 
     if (n === 1) {
@@ -234,11 +237,12 @@ async function buildIssue(
         sourceFile,
         version,
         storagePrefix: prefix,
+        encKey,
         lastError: null,
         updatedAt: now,
       },
       $setOnInsert: { createdAt: now, ...(daily ? {} : { daily: false }) },
-      $push: { files: { version, ...sourceFile, storagePrefix: prefix, processedAt: now } },
+      $push: { files: { version, ...sourceFile, storagePrefix: prefix, encKey, processedAt: now } },
     },
     { upsert: true }
   );

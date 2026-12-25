@@ -7,21 +7,13 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { DEFAULT_TOOLBAR_POSITION, isVerticalToolbar } from "@/lib/flipbookTheme";
 import { DEFAULT_DESIGN } from "@/pages/admin/flipbook/design/sections";
-import { getPageImageUrl } from "@/api";
+import { getIssuePage } from "@/api";
+import { loadImage, loadPage } from "@/lib/pageCrypto";
 
 // ระดับซูมเทียบกับขนาดพอดีจอ (1 = ไม่ซูม แสดงแบบพลิกหน้า)
 const ZOOM_LEVELS = [1, 1.5, 2, 3, 4];
 // โหลดภาพล่วงหน้าเฉพาะหน้าที่อยู่ห่างจากหน้าปัจจุบันไม่เกินนี้ (โหมดหน้าคู่เห็นทีละ 2 หน้า)
 const PRELOAD_RANGE = 3;
-
-// โหลดภาพจาก signed URL โดยไม่ใส่ crossOrigin: canvas จะถูก taint
-// ทำให้ toDataURL/getImageData ดึงภาพออกจาก canvas ไม่ได้
-function loadImage(url) {
-  const img = new Image();
-  img.referrerPolicy = "no-referrer";
-  img.src = url;
-  return img.decode().then(() => img);
-}
 
 // ลายน้ำ { text, mode } หรือ null (ไม่ใส่)
 //   visible: เห็นชัด
@@ -54,7 +46,9 @@ function drawWatermark(ctx, w, h, watermark) {
 }
 
 // วาดภาพ + ลายน้ำลง canvas ตามขนาด CSS ที่กำหนด
-function paint(canvas, img, w, h, watermark) {
+// img = { page, shield } จาก fetchImage: shield คือภาพข้ามโดเมน วาดไว้ใต้ภาพหน้า 1 จุดให้ canvas ถูก taint
+// ภาพที่ถอดรหัสแล้วเป็นของโดเมนเราเอง ถ้าไม่ทำ สคริปต์หรือส่วนขยายจะเรียก toDataURL ดึงภาพออกไปได้
+function paint(canvas, { page, shield }, w, h, watermark) {
   const dpr = window.devicePixelRatio || 1;
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
@@ -62,7 +56,8 @@ function paint(canvas, img, w, h, watermark) {
   canvas.height = Math.round(h * dpr);
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.drawImage(img, 0, 0, w, h);
+  if (shield) ctx.drawImage(shield, 0, 0, 1, 1);
+  ctx.drawImage(page, 0, 0, w, h);
   drawWatermark(ctx, w, h, watermark);
 }
 
@@ -376,7 +371,7 @@ const OWN_ARROWS = "input, textarea, select, [contenteditable], [role=radio], [r
 // design: ค่าจากแผงออกแบบ (ไม่มี = ค่าเริ่มต้น) shareUrl: ลิงก์ของปุ่มแชร์ (ไม่มี = ยังไม่เผยแพร่ ปุ่มกดไม่ได้)
 // toolbarPosition: { mobile, desktop } ตำแหน่งแถบเครื่องมือเทียบกับเล่ม (bottom | top | left | right)
 // แยกตามหน้าจอ เลือกจากแผงธีมในหน้าสร้าง
-// getPageUrl(issueId, pageNo, size): แหล่งภาพของหน้า ต้องเป็นฟังก์ชันเดิมทุก render (หน้าแก้ไขใช้ API ของ Admin)
+// getPage(issueId, pageNo, size) -> { url, key? }: แหล่งภาพของหน้า ต้องเป็นฟังก์ชันเดิมทุก render (หน้าแก้ไขใช้ API ของ Admin)
 // device ("mobile" | "tablet" | "desktop"): จำลองหน้าจอในหน้าแก้ไข ไม่ส่ง = ตามหน้าจอจริง (เปลี่ยนค่าต้องเปลี่ยน key ด้วย)
 export default function Flipbook({
   issueId,
@@ -387,7 +382,7 @@ export default function Flipbook({
   toolbarPosition: positions,
   design: savedDesign,
   shareUrl,
-  getPageUrl = getPageImageUrl,
+  getPage = getIssuePage,
   device,
 }) {
   const wide = useMediaQuery(DESKTOP_QUERY);
@@ -458,18 +453,23 @@ export default function Flipbook({
     transition: SHIFT_TRANSITION,
   };
   const cache = useRef(new Map());
+  const shieldRef = useRef(null);
+  const shieldUrl = pages[0].thumb;
 
   const fetchImage = useCallback(
     (pageNo, size) => {
       const key = `${pageNo}:${size}`;
       if (!cache.current.has(key)) {
-        const p = getPageUrl(issueId, pageNo, size).then(loadImage);
+        shieldRef.current ??= loadImage(shieldUrl).catch(() => null);
+        const p = Promise.all([getPage(issueId, pageNo, size).then(loadPage), shieldRef.current]).then(
+          ([page, shield]) => ({ page, shield })
+        );
         p.catch(() => cache.current.delete(key));
         cache.current.set(key, p);
       }
       return cache.current.get(key);
     },
-    [issueId, getPageUrl]
+    [issueId, getPage, shieldUrl]
   );
 
   // เวลาที่เปิดอ่าน ใส่ในลายน้ำไว้สืบย้อน

@@ -64,6 +64,7 @@ addEventListener("message", async (e) => {
 
 ## ฝั่ง Flipbook ต้องตั้งค่า
 
+- เว็บคุณต้องเป็น HTTPS (หรือ `localhost` ตอนพัฒนา) ไม่อย่างนั้นเบราว์เซอร์ไม่ให้ iframe ถอดรหัสภาพหน้า
 - `VITE_EMBED_ORIGINS` (frontend, ตอน build): origin ของเว็บคุณ เช่น `https://www.example.com` (คั่นหลายเว็บด้วย `,`)
 - `EMBED_TOKEN_SECRET` (backend)
 

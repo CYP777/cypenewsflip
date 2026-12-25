@@ -1,4 +1,5 @@
 import { getUploadFile } from "@/api";
+import { loadImage } from "@/lib/pageCrypto";
 import { openPdf, renderPdfPage } from "@/lib/pdfInfo";
 
 // ความกว้างภาพเท่ากับที่ worker ทำ (READ_WIDTH / ZOOM_WIDTH)
@@ -9,15 +10,12 @@ const blankThumb = (width, height) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`)}`;
 
 async function loadImagePage(url) {
-  const img = new Image();
-  img.referrerPolicy = "no-referrer";
-  img.src = url;
-  await img.decode();
+  const img = await loadImage(url);
   return { width: img.naturalWidth, height: img.naturalHeight, thumb: url, getUrl: async () => url };
 }
 
 // ตัวอย่างจากไฟล์ต้นฉบับ ใช้ก่อน worker แปลงเสร็จ
-// คืน { pages, getPageUrl, destroy } รูปแบบเดียวกับที่ Flipbook ใช้
+// คืน { pages, getPage, destroy } รูปแบบเดียวกับที่ Flipbook ใช้
 export async function loadSourcePreview(uploadId, sources) {
   const docs = [];
   const urls = [];
@@ -58,7 +56,7 @@ export async function loadSourcePreview(uploadId, sources) {
   const loaded = results.flatMap((r) => r.value);
   return {
     pages: loaded.map(({ width, height, thumb }, i) => ({ pageNo: i + 1, width, height, thumb })),
-    getPageUrl: (_id, pageNo, size) => loaded[pageNo - 1].getUrl(size),
+    getPage: async (_id, pageNo, size) => ({ url: await loaded[pageNo - 1].getUrl(size) }),
     destroy,
   };
 }

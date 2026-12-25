@@ -5,7 +5,7 @@ import Flipbook from "@/components/Flipbook";
 import { Alert, AlertDescription } from "@/components/reui/alert";
 import { Loading } from "@/components/Status";
 import { Button } from "@/components/ui/button";
-import { getUpload, getUploadPageUrl, listUploads, updateUpload } from "@/api";
+import { getUpload, getUploadPage, listUploads, updateUpload } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
 import { editPath } from "@/lib/issue";
 import { loadSourcePreview } from "@/lib/sourcePreview";
@@ -245,7 +245,7 @@ function Editor({ upload, onProcessing }) {
                   toolbarPosition={toolbarPosition}
                   design={form}
                   shareUrl={upload.slug && `${location.origin}/issues/${upload.slug}`}
-                  getPageUrl={getUploadPageUrl}
+                  getPage={getUploadPage}
                 />
               ) : (
                 <PreviewMessage>ประมวลผลไม่สำเร็จ {upload.error ? `: ${upload.error}` : ""}</PreviewMessage>
@@ -298,7 +298,7 @@ function SourcePreview({ upload, device, toolbarPosition, design }) {
       viewer={upload.viewer}
       toolbarPosition={toolbarPosition}
       design={design}
-      getPageUrl={preview.getPageUrl}
+      getPage={preview.getPage}
     />
   );
 }

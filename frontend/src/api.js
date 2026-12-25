@@ -1,4 +1,5 @@
 import { isOwnUpload } from "@/lib/issue";
+import { sessionPublicKey } from "@/lib/pageCrypto";
 import { embedToken, isFramed, refreshToken } from "@/lib/embed";
 const BASE = import.meta.env.VITE_API_URL ?? "";
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN;
@@ -48,8 +49,12 @@ export const listIssues = (month, category) =>
 export const listCategories = () => get("/api/issues/categories");
 export const getLatestIssue = () => get("/api/issues/latest");
 export const getIssuePages = (id) => get(`/api/issues/${encodeURIComponent(id)}/pages`);
-export const getPageImageUrl = (id, pageNo, size = "read") =>
-  get(`/api/issues/${encodeURIComponent(id)}/pages/${pageNo}?size=${size}`).then((r) => r.url);
+// ที่อยู่ของภาพหน้า -> { url, key } เปิดด้วย loadPage ใน lib/pageCrypto.js
+async function getPage(base, pageNo, size) {
+  const pk = await sessionPublicKey();
+  return get(`${base}/pages/${pageNo}?${new URLSearchParams({ size, ...(pk && { pk }) })}`);
+}
+export const getIssuePage = (id, pageNo, size = "read") => getPage(`/api/issues/${encodeURIComponent(id)}`, pageNo, size);
 
 // Admin
 export const listJobs = (limit = 10) => get(`/api/admin/jobs?limit=${limit}`);
@@ -80,8 +85,8 @@ export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort,
 // id = งานอัปโหลด หรือฉบับจาก Drive (ดู แก้ค่า และจัดเรียงหน้าได้เหมือนกัน)
 // ข้อมูลสำหรับหน้าแก้ไข -> { ...งานอัปโหลด, toolbarPosition, design, editor, slug, viewer, pages, sources }
 export const getUpload = (id) => get(`/api/admin/uploads/${encodeURIComponent(id)}`);
-export const getUploadPageUrl = (id, pageNo, size = "read") =>
-  get(`/api/admin/uploads/${encodeURIComponent(id)}/pages/${pageNo}?size=${size}`).then((r) => r.url);
+export const getUploadPage = (id, pageNo, size = "read") =>
+  getPage(`/api/admin/uploads/${encodeURIComponent(id)}`, pageNo, size);
 // PDF ต้นฉบับ -> Blob
 export const getUploadFile = (id, index) => get(`/api/admin/uploads/${encodeURIComponent(id)}/files/${index}`);
 // ลิงก์ดาวน์โหลด PDF รวมทุกหน้า -> { url }

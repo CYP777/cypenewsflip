@@ -2,8 +2,10 @@ import { Router } from "express";
 import crypto from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import mongoose from "mongoose";
+import sharp from "sharp";
 import { AuditLog, Folder, Issue, Job, Upload } from "../models/index.js";
 import { mergeImages, mergeSources } from "../mergePdf.js";
+import { decryptPage, signPage } from "../pageCrypto.js";
 import { copyObject, getObjectStream, objectSize, putObject, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
@@ -12,6 +14,7 @@ import { issueSlug, visible } from "./issue.js";
 import membersRouter from "./members.js";
 
 const router = Router();
+const COVER_THUMB_WIDTH = 300; // เท่ากับค่าเริ่มต้นของ worker
 const ISO_MONTH = /^\d{4}-\d{2}$/;
 const SIGNED_URL_TTL = Number(process.env.SIGNED_URL_TTL || 300);
 // ภาพต้นฉบับในตัวอย่างระหว่างรอประมวลผล: หน้าแก้ไขเปิดค้างไว้นานและโหลดภาพเมื่อพลิกถึง
@@ -579,9 +582,14 @@ async function mergedPdfKey(upload) {
   } catch (e) {
     // PDF ที่ล็อกสิทธิ์ไว้หรือโครงสร้างไม่ปกติ: ใช้ภาพที่ worker แปลงไว้แทน
     console.warn(`merge upload ${upload._id}: ${e.message}`);
-    const issue = await Issue.findOne({ _id: upload.issueId, "sourceFile.uploadId": upload._id }, { pages: 1 }).lean();
+    const issue = await Issue.findOne({ _id: upload.issueId, "sourceFile.uploadId": upload._id }, { pages: 1, encKey: 1 }).lean();
     if (!issue?.pages?.length) return null;
-    pdf = await mergeImages(issue.pages.map((p) => loader(p.images.zoom)));
+    pdf = await mergeImages(
+      issue.pages.map(({ images: { zoom } }) => async () => {
+        const bytes = await loader(zoom)();
+        return issue.encKey ? decryptPage(issue.encKey, zoom, bytes) : bytes;
+      })
+    );
   }
   await putObject(key, pdf, "application/pdf");
   return key;
@@ -602,7 +610,7 @@ router.get("/uploads/:id/download", async (req, res, next) => {
 });
 
 // GET /api/admin/uploads/:id/files/:index  PDF ต้นฉบับ สำหรับตัวอย่างในหน้าแก้ไข
-// ส่งผ่าน API เพราะ pdf.js ต้องอ่านเนื้อไฟล์ แต่ CORS ของ bucket เปิดให้เบราว์เซอร์แค่ PUT
+// ส่งผ่าน API เพื่อไม่ให้มี signed URL ของต้นฉบับหลุดออกไป
 router.get("/uploads/:id/files/:index", async (req, res, next) => {
   try {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
@@ -618,7 +626,7 @@ router.get("/uploads/:id/files/:index", async (req, res, next) => {
   }
 });
 
-// GET /api/admin/uploads/:id/pages/:pageNo?size=read|zoom  ภาพตัวอย่างในหน้าแก้ไข
+// GET /api/admin/uploads/:id/pages/:pageNo?size=read|zoom&pk=  ภาพตัวอย่างในหน้าแก้ไข
 // /api/issues ให้เฉพาะฉบับที่เผยแพร่แล้ว เจ้าของต้องดูฉบับที่ยังไม่เผยแพร่ได้ด้วย
 router.get("/uploads/:id/pages/:pageNo", async (req, res, next) => {
   try {
@@ -626,10 +634,13 @@ router.get("/uploads/:id/pages/:pageNo", async (req, res, next) => {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
     if (size !== "read" && size !== "zoom") return res.status(400).json({ error: "invalid_size" });
     const upload = await Upload.findOne(anyUpload(req), { issueId: 1 }).lean();
-    const issue = await Issue.findOne(upload ? { _id: upload.issueId } : driveIssue(req), { pages: 1 }).lean();
+    const issue = await Issue.findOne(upload ? { _id: upload.issueId } : driveIssue(req), { pages: 1, encKey: 1 }).lean();
     const page = issue?.pages.find((p) => p.pageNo === Number(req.params.pageNo));
     if (!page) return res.status(404).json({ error: "not_found" });
-    res.json({ url: await signGet(page.images[size], SIGNED_URL_TTL) });
+    const image = await signPage(issue, page.images[size], req.query.pk, SIGNED_URL_TTL);
+    if (!image) return res.status(400).json({ error: "invalid_public_key" });
+    res.set("Cache-Control", "no-store");
+    res.json(image);
   } catch (e) {
     next(e);
   }
@@ -764,6 +775,19 @@ router.post("/uploads/:id/restore", async (req, res, next) => {
   }
 });
 
+// ปกจากภาพซูมที่เข้ารหัสของหน้าอื่นที่ไม่ใช่หน้า 1 ของ worker (ปกไม่เข้ารหัส: แสดงด้วย <img> และดาวน์โหลดไปใช้ได้)
+async function createCover({ storagePrefix, encKey }, { sourceNo, images }) {
+  const { body } = await getObjectStream(images.zoom);
+  const large = decryptPage(encKey, images.zoom, await body.transformToByteArray());
+  const cover = {
+    large: `${storagePrefix}/cover-large-${sourceNo}.webp`,
+    thumb: `${storagePrefix}/cover-thumb-${sourceNo}.webp`,
+  };
+  const thumb = await sharp(large).resize({ width: COVER_THUMB_WIDTH, withoutEnlargement: true }).webp().toBuffer();
+  await Promise.all([putObject(cover.large, large, "image/webp"), putObject(cover.thumb, thumb, "image/webp")]);
+  return cover;
+}
+
 // PUT /api/admin/uploads/:id/page-order  { order: [sourceNo, ...] }  จัดเรียงหน้า (งานอัปโหลดของทุกคน หรือฉบับจาก Drive)
 // order ต้องมีทุกหน้าครบ หน้าละครั้ง
 router.put("/uploads/:id/page-order", async (req, res, next) => {
@@ -773,7 +797,7 @@ router.put("/uploads/:id/page-order", async (req, res, next) => {
     // ฉบับอาจถูกแทนที่ด้วยไฟล์อื่นไปแล้ว (Drive หรืองานอัปโหลดอื่น)
     const issue = await Issue.findOne(
       upload ? { _id: upload.issueId, "sourceFile.uploadId": upload._id } : driveIssue(req),
-      { pages: 1, cover: 1, storagePrefix: 1, version: 1 }
+      { pages: 1, cover: 1, storagePrefix: 1, version: 1, encKey: 1 }
     ).lean();
     if (!upload && !issue) return res.status(404).json({ error: "not_found" });
     if (!issue?.pages?.length) return res.status(409).json({ error: "pages_not_ready" });
@@ -803,9 +827,11 @@ router.put("/uploads/:id/page-order", async (req, res, next) => {
     const prefix = issue.storagePrefix;
     const { images } = pages[0];
     const cover =
-      images.zoom === `${prefix}/pages/1-zoom.webp`
+      images.thumb === `${prefix}/pages/1-thumb.webp`
         ? { large: `${prefix}/cover-large.webp`, thumb: `${prefix}/cover-thumb.webp` }
-        : { large: images.zoom, thumb: images.read };
+        : issue.encKey
+          ? await createCover(issue, pages[0])
+          : { large: images.zoom, thumb: images.read };
     // version เปลี่ยน = worker ทำเวอร์ชันใหม่เสร็จพอดี ห้ามเขียนหน้าเวอร์ชันเก่าทับ
     const updated = await Issue.updateOne({ _id: issue._id, version: issue.version }, { $set: { pages, cover } });
     if (!updated.matchedCount) return res.status(409).json({ error: "upload_in_progress" });

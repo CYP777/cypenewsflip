@@ -1,4 +1,5 @@
-// ตั้ง CORS ของ bucket R2 ให้เบราว์เซอร์ PUT ไฟล์ขึ้นตรง ๆ จากหน้า Admin ได้ (รันครั้งเดียวต่อ bucket)
+// ตั้ง CORS ของ bucket R2 (รันครั้งเดียวต่อ bucket) ให้หน้าเว็บของเรา
+//   PUT ไฟล์ขึ้นตรง ๆ จากหน้า Admin และ GET ภาพหน้าที่เข้ารหัสมาถอดในหน้าอ่าน
 //   npm run r2:cors              -> ใช้ origin จาก CORS_ORIGINS ใน .env
 //   npm run r2:cors -- --show    -> ดูค่าปัจจุบันอย่างเดียว
 // token ของ backend (Object Read & Write) แก้ค่า bucket ไม่ได้: ใช้ token สิทธิ์ Admin Read & Write ชั่วคราว
@@ -14,7 +15,7 @@ const client = new S3Client({
   },
 });
 const origins = (process.env.CORS_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
-const rules = [{ AllowedOrigins: origins, AllowedMethods: ["PUT"], AllowedHeaders: ["content-type"], MaxAgeSeconds: 3600 }];
+const rules = [{ AllowedOrigins: origins, AllowedMethods: ["PUT", "GET"], AllowedHeaders: ["content-type"], MaxAgeSeconds: 3600 }];
 
 function explainAccessDenied() {
   console.error(`R2 ปฏิเสธ (403): token นี้ไม่มีสิทธิ์แก้ค่า bucket
@@ -47,7 +48,7 @@ try {
         },
       })
     );
-    console.log(`ตั้ง CORS ให้ ${Bucket}: PUT จาก ${origins.join(", ")}`);
+    console.log(`ตั้ง CORS ให้ ${Bucket}: PUT, GET จาก ${origins.join(", ")}`);
   }
   await show();
 } catch (e) {

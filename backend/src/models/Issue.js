@@ -34,12 +34,14 @@ const issueSchema = new Schema(
     pageCount: Number,
     version: { type: Number, default: 1 },
     storagePrefix: String,
+    // คีย์เข้ารหัสภาพหน้าของเวอร์ชันนี้ ห้ามส่งออกทาง API (ไม่มี = ฉบับเก่าที่ไม่ได้เข้ารหัส) ดู pageCrypto.js
+    encKey: String,
     cover: { large: String, thumb: String },
     pages: [page],
     sourceFile: new Schema(sourceFileFields, { _id: false }),
     files: [
       new Schema(
-        { ...sourceFileFields, version: Number, storagePrefix: String, processedAt: Date },
+        { ...sourceFileFields, version: Number, storagePrefix: String, encKey: String, processedAt: Date },
         { _id: false }
       ),
     ],
