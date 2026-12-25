@@ -13,7 +13,7 @@ import { useFetch } from "@/hooks/use-fetch";
 import { formatDateTime } from "@/lib/date";
 import { issueLabel } from "@/lib/issue";
 import { GoogleDrive } from "@dev.icons/react";
-import { AccessBadge, CardLink, DeleteFileDialog, EditLink, FileMenu, ShareDialog } from "./FileActions";
+import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
 import { useFileActions } from "./useFileActions";
 import { useIngest } from "./useIngest";
@@ -92,7 +92,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, error: actionError, move, restrict } = useFileActions(onChanged);
+  const { busy, error: actionError, move, restrict, download, downloadingId } = useFileActions(onChanged);
   const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "delete", file }
   const closeDialog = () => setDialog(null);
   const closeAndRefresh = () => {
@@ -154,6 +154,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
         <div aria-busy={loading} className={`flex flex-col gap-2 ${loading ? "opacity-60" : ""}`}>
           {data.items.map((u) => {
             const editable = u.upload ?? (u.fromDrive ? u : null);
+            const own = u.upload?.own ? u.upload : null; // ดาวน์โหลดและลบได้เฉพาะไฟล์ของตัวเอง
             return (
               <Card key={u.id} className="relative flex-row items-center gap-4 px-4 transition-colors hover:bg-brand/5 has-[>img:first-child]:pt-(--card-spacing) *:[img:first-child]:rounded-sm">
                 {u.coverThumbUrl ? (
@@ -201,6 +202,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
                         </Button>
                       </>
                     )}
+                    {own && <DownloadButton upload={own} downloadingId={downloadingId} onDownload={download} />}
                     <Button variant="ghost" aria-haspopup="dialog" onClick={() => setDialog({ type: "share", file: u })}>
                       <Share2 />แชร์
                     </Button>

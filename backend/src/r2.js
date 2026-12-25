@@ -15,11 +15,20 @@ const client = new S3Client({
 const Bucket = () => process.env.R2_BUCKET;
 
 // สร้าง Signed URL สำหรับเปิดไฟล์ใน R2 แบบมีวันหมดอายุ (หน่วย: วินาที)
-export function signGet(key, expiresIn = 300) {
-  return getSignedUrl(client, new GetObjectCommand({ Bucket: Bucket(), Key: key }), { expiresIn });
+// downloadName: ให้เบราว์เซอร์บันทึกเป็นไฟล์ชื่อนี้แทนการเปิดดู
+export function signGet(key, expiresIn = 300, downloadName) {
+  const command = new GetObjectCommand({
+    Bucket: Bucket(),
+    Key: key,
+    ...(downloadName && { ResponseContentDisposition: attachment(downloadName) }),
+  });
+  return getSignedUrl(client, command, { expiresIn });
 }
+// ชื่อไฟล์ภาษาไทยต้องเข้ารหัสแบบ RFC 5987
+const attachment = (name) =>
+  `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 
-// อัปไฟล์เล็กที่ผ่าน API มาแล้ว (เช่น รูปโปรไฟล์) ทับไฟล์เดิมที่ key เดียวกัน
+// อัปไฟล์จาก API (เช่น รูปโปรไฟล์ PDF รวมหน้า) ทับไฟล์เดิมที่ key เดียวกัน
 export async function putObject(key, body, contentType) {
   await client.send(new PutObjectCommand({ Bucket: Bucket(), Key: key, Body: body, ContentType: contentType }));
 }

@@ -3,7 +3,8 @@ import crypto from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import mongoose from "mongoose";
 import { AuditLog, Folder, Issue, Job, Upload } from "../models/index.js";
-import { copyObject, getObjectStream, objectSize, signGet, signPut } from "../r2.js";
+import { mergeImages, mergeSources } from "../mergePdf.js";
+import { copyObject, getObjectStream, objectSize, putObject, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
 import foldersRouter, { placedFilter } from "./folders.js";
@@ -43,6 +44,11 @@ const PUBLISH_FILTERS = new Map([
   ["unpublished", () => ({ status: "unpublished" })],
   ["not_ready", () => ({})],
 ]);
+// ชื่อที่ผู้ใช้เห็นในรายการ (ตรงกับ issueLabel ใน frontend/src/lib/issue.js)
+const issueDateFormat = new Intl.DateTimeFormat("th-TH", {
+  weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+});
+const issueLabel = (it) => it.issueTitle || `ฉบับ${issueDateFormat.format(new Date(it.issueDate))}`;
 // "YYYY-MM-DD" -> เที่ยงคืนเวลาไทยของวันนั้น, null = ไม่ถูกต้อง
 const bangkokMidnight = (v) => {
   const at = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00+07:00`) : null;
@@ -530,6 +536,46 @@ router.get("/uploads/:id", async (req, res, next) => {
         }))
       ),
     });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// PDF รวมทุกหน้าของงานอัปโหลดตามลำดับหน้าปัจจุบัน -> key ใน R2, null = ยังทำไม่ได้
+// รวมครั้งแรกครั้งเดียวแล้วเก็บไว้: ไฟล์ของงานไม่เปลี่ยน ลำดับหน้าใหม่ได้ key ใหม่
+async function mergedPdfKey(upload) {
+  const { files, pageOrder } = upload;
+  const reordered = pageOrder?.some((no, i) => no !== i + 1);
+  if (files.length === 1 && files[0].type === "application/pdf" && !reordered) return files[0].key;
+
+  const orderHash = crypto.createHash("md5").update(reordered ? pageOrder.join() : "").digest("hex");
+  const key = `uploads/${upload._id}/merged-${orderHash}.pdf`;
+  if ((await objectSize(key)) !== null) return key;
+
+  const loader = (k) => async () => (await getObjectStream(k)).body.transformToByteArray();
+  let pdf;
+  try {
+    pdf = await mergeSources(files.map((f) => ({ type: f.type, load: loader(f.key) })), pageOrder);
+  } catch (e) {
+    // PDF ที่ล็อกสิทธิ์ไว้หรือโครงสร้างไม่ปกติ: ใช้ภาพที่ worker แปลงไว้แทน
+    console.warn(`merge upload ${upload._id}: ${e.message}`);
+    const issue = await Issue.findOne({ _id: upload.issueId, "sourceFile.uploadId": upload._id }, { pages: 1 }).lean();
+    if (!issue?.pages?.length) return null;
+    pdf = await mergeImages(issue.pages.map((p) => loader(p.images.zoom)));
+  }
+  await putObject(key, pdf, "application/pdf");
+  return key;
+}
+
+// GET /api/admin/uploads/:id/download  ลิงก์ดาวน์โหลด PDF รวมทุกหน้า (ของตัวเองเท่านั้น) -> { url }
+router.get("/uploads/:id/download", async (req, res, next) => {
+  try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
+    const upload = await Upload.findOne(ownUpload(req)).lean();
+    if (!upload) return res.status(404).json({ error: "not_found" });
+    const key = await mergedPdfKey(upload);
+    if (!key) return res.status(409).json({ error: "pdf_unavailable" });
+    res.json({ url: await signGet(key, SIGNED_URL_TTL, `${issueLabel(upload)}.pdf`) });
   } catch (e) {
     next(e);
   }

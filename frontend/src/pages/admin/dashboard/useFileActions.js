@@ -1,17 +1,19 @@
 import { useState } from "react";
-import { moveFile, restoreUpload, updateIssue } from "@/api";
+import { getUploadDownload, moveFile, restoreUpload, updateIssue } from "@/api";
 
 const FILE_ERRORS = {
   upload_in_progress: "ไฟล์นี้กำลังประมวลผล กรุณาลองใหม่เมื่อเสร็จแล้ว",
   folder_not_found: "ไม่พบโฟลเดอร์นี้แล้ว",
   not_found: "ไม่พบไฟล์นี้แล้ว",
+  pdf_unavailable: "รวมไฟล์นี้เป็น PDF ไม่ได้จนกว่าจะประมวลผลเสร็จ",
 };
 export const fileErrorText = (err) => FILE_ERRORS[err.message] ?? "กรุณาลองใหม่";
 
-// การกระทำกับไฟล์ในรายการ onChanged: เรียกทุกครั้งที่จบ ไม่ว่าสำเร็จหรือไม่
+// การกระทำกับไฟล์ในรายการ onChanged: เรียกทุกครั้งที่จบ ไม่ว่าสำเร็จหรือไม่ (ยกเว้นดาวน์โหลด ซึ่งไม่เปลี่ยนข้อมูล)
 export function useFileActions(onChanged) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [downloadingId, setDownloadingId] = useState(null);
 
   const runAction = async (action, failText) => {
     setBusy(true);
@@ -34,5 +36,19 @@ export function useFileActions(onChanged) {
       "เปลี่ยนการเข้าถึงไม่สำเร็จ"
     );
 
-  return { busy, error, move, restore, restrict };
+  // ครั้งแรกของไฟล์ที่ต้องรวมหน้าอาจใช้เวลาสักครู่
+  const download = async (upload) => {
+    setDownloadingId(upload.id);
+    setError("");
+    try {
+      const { url } = await getUploadDownload(upload.id);
+      location.assign(url); // ลิงก์สั่งให้บันทึกเป็นไฟล์ หน้านี้จึงไม่เปลี่ยน
+    } catch (err) {
+      setError(`ดาวน์โหลดไม่สำเร็จ ${fileErrorText(err)}`);
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  return { busy, error, move, restore, restrict, download, downloadingId };
 }

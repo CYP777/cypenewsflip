@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
-import { EllipsisVertical, Folder as FolderIcon, FolderOutput, Lock, Trash2, UnlockIcon } from "lucide-react";
+import { ArrowDownToLine, EllipsisVertical, Folder as FolderIcon, FolderOutput, Lock, Trash2, UnlockIcon } from "lucide-react";
 import { deleteUpload } from "@/api";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -128,6 +128,16 @@ export function FileMenu({ upload, folders = [], disabled, onMove, onRestrict, o
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+// ดาวน์โหลด PDF รวมทุกหน้า downloadingId = ไฟล์ที่กำลังเตรียมอยู่
+export function DownloadButton({ upload, downloadingId, onDownload }) {
+  const preparing = downloadingId === upload.id;
+  return (
+    <Button variant="ghost" disabled={downloadingId !== null} aria-busy={preparing} onClick={() => onDownload(upload)}>
+      <ArrowDownToLine />{preparing ? "กำลังเตรียม…" : "ดาวน์โหลด"}
+    </Button>
   );
 }
 

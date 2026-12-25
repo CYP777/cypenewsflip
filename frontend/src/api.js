@@ -83,6 +83,8 @@ export const getUploadPageUrl = (id, pageNo, size = "read") =>
   get(`/api/admin/uploads/${encodeURIComponent(id)}/pages/${pageNo}?size=${size}`).then((r) => r.url);
 // PDF ต้นฉบับ -> Blob
 export const getUploadFile = (id, index) => get(`/api/admin/uploads/${encodeURIComponent(id)}/files/${index}`);
+// ลิงก์ดาวน์โหลด PDF รวมทุกหน้า -> { url }
+export const getUploadDownload = (id) => get(`/api/admin/uploads/${encodeURIComponent(id)}/download`);
 // changes: { folderId?, issueTitle?, category?, settings?, editor? }
 export const updateUpload = (id, changes) =>
   request(`/api/admin/uploads/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });

@@ -9,7 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ACCESS_OPTIONS } from "@/lib/access";
 import { formatDateTime } from "@/lib/date";
-import { issueLabel } from "@/lib/issue";
+import { isOwnUpload, issueLabel } from "@/lib/issue";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -25,7 +25,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ListPagination } from "@/components/admin/ListPagination";
-import { AccessBadge, CardLink, DeleteFileDialog, EditLink, FileMenu, ShareDialog } from "./FileActions";
+import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
 import { useFileActions } from "./useFileActions";
 
@@ -453,7 +453,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, error: actionError, move, restore: restoreFile, restrict: restrictFile } = useFileActions(onChanged);
+  const { busy, error: actionError, move, restore: restoreFile, restrict: restrictFile, download, downloadingId } = useFileActions(onChanged);
   const [deleting, setDeleting] = useState(null); // ไฟล์ที่กำลังยืนยันการลบ
   const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
   const [sharing, setSharing] = useState(null); // ไฟล์ที่กำลังแชร์
@@ -591,6 +591,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                   >
                     <Pencil />แก้ไขหน้า
                   </Button>
+                  {isOwnUpload(u) && <DownloadButton upload={u} downloadingId={downloadingId} onDownload={download} />}
                   <Button variant="ghost" aria-haspopup="dialog" onClick={() => setSharing(u)}>
                     <Share2 />แชร์
                   </Button>
