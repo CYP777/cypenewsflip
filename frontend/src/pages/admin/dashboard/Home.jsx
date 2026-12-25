@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router";
 import { Bolt, ChartPie, ChevronDown, FileText, Pencil, Share2, Upload } from "lucide-react";
-import { listFolders, listRecentIssues, runIngest } from "@/api";
+import { listFolders, listRecentIssues } from "@/api";
 import { Button } from "@/components/ui/button";
 import { TabBar } from "@/components/admin/TabBar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -16,6 +16,7 @@ import { GoogleDrive } from "@dev.icons/react";
 import { AccessBadge, CardLink, DeleteFileDialog, EditLink, FileMenu, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
 import { useFileActions } from "./useFileActions";
+import { useIngest } from "./useIngest";
 
 const PAGE_SIZE = 5;
 
@@ -37,28 +38,13 @@ export default function Home() {
   const navigate = useNavigate();
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((k) => k + 1);
-  const [ingest, setIngest] = useState(null); // { busy } | { title, message, error }
+  const { ingest, start } = useIngest(refresh);
   const { data: folders } = useFetch("folders", listFolders);
 
   // สั่ง worker ดึงไฟล์จาก Google Drive ทันที แล้วสลับไปแท็บไฟล์จาก Drive
-  const openPipeline = async () => {
-    setIngest({ busy: true });
-    try {
-      const { triggered } = await runIngest();
-      setIngest(
-        triggered
-          ? { title: "เริ่มดึงไฟล์จาก Google Drive แล้ว", message: "ไฟล์ใหม่จะขึ้นในรายการเมื่อแปลงเสร็จ" }
-          : { title: "สั่งดึงไฟล์ไม่สำเร็จ", message: "ยังไม่ได้ตั้งค่า worker (ตอน dev ให้รัน npm run ingest ใน worker)", error: true }
-      );
-      setSubTab("pipeline");
-      refresh();
-    } catch (e) {
-      setIngest({
-        title: "สั่งดึงไฟล์ไม่สำเร็จ",
-        message: e.message === "ingest_in_progress" ? "กำลังดึงไฟล์อยู่ รอรอบนี้เสร็จก่อน" : e.message,
-        error: true,
-      });
-    }
+  const openPipeline = () => {
+    setSubTab("pipeline");
+    start();
   };
   const openPicker = () => navigate("/admin/create");
 
@@ -87,7 +73,7 @@ export default function Home() {
         </DropdownMenu>
       </div>
       {ingest?.title && (
-        <Alert variant={ingest.error ? "destructive" : undefined} className="mx-auto mb-2 w-full max-w-7xl">
+        <Alert role="status" variant={ingest.error ? "destructive" : undefined} className="mx-auto mb-2 w-full max-w-7xl">
           <AlertTitle>{ingest.title}</AlertTitle>
           <AlertDescription>{ingest.message}</AlertDescription>
         </Alert>
