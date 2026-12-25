@@ -277,18 +277,26 @@ const EXISTING_FIELDS = {
   "sourceFile.md5": 1,
   "sourceFile.uploadId": 1,
   "sourceFile.modifiedTime": 1,
+  "sourceFile.driveFileId": 1,
+  "pages.pageNo": 1,
+  "pages.sourceNo": 1,
 };
 
 // ---------- จาก Google Drive ----------
 
 function processDriveFile(db, file, issueDate, existing) {
+  // ประมวลผลไฟล์เดิมซ้ำ: คงลำดับหน้าที่ Admin จัดไว้ (ไฟล์ถูกแก้หรือเปลี่ยนไฟล์ = เริ่มจากลำดับตามไฟล์ใหม่)
+  const sameFile =
+    existing?.sourceFile?.driveFileId === file.id &&
+    new Date(existing.sourceFile.modifiedTime).getTime() === new Date(file.modifiedTime).getTime();
   return withWorkDir(`ingest-${issueDate}`, async (work) => {
     const pdfPath = path.join(work, "source.pdf");
     await downloadFile(file.id, pdfPath);
     const result = await buildIssue(db, {
       issueDate,
       daily: true,
-      category: DAILY_CATEGORY,
+      category: existing?.category ?? DAILY_CATEGORY, // Admin อาจเปลี่ยนหมวดหมู่ไว้
+      pageOrder: sameFile ? existing.pages?.map((p) => p.sourceNo ?? p.pageNo) : undefined,
       existing,
       work,
       actor: SYSTEM_ACTOR,
