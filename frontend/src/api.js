@@ -61,9 +61,9 @@ export const reprocessIssue =(id) => request(`/api/admin/issues/${id}/reprocess`
 // งานอัปโหลดของผู้ใช้คนนี้ทีละหน้า -> { items, total, page, limit }
 // folder: id ของโฟลเดอร์ | "root" (นอกโฟลเดอร์) | undefined (ทั้งหมด)
 // sort: "newest" | "oldest" | "name" | "name-desc"
-// title: ชื่อตรงทั้งชื่อ
+// title: ชื่อตรงทั้งชื่อ, q: คำค้นในชื่อ
 // publish: "published" | "scheduled" | "unpublished" | "not_ready", createdFrom: "YYYY-MM-DD" (ว่าง = ไม่กรอง)
-export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort, publish, createdFrom, title } = {}) =>
+export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort, publish, createdFrom, title, q } = {}) =>
   get(
     `/api/admin/uploads?${new URLSearchParams({
       page,
@@ -74,6 +74,7 @@ export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort,
       ...(publish && { publish }),
       ...(createdFrom && { createdFrom }),
       ...(title && { title }),
+      ...(q && { q }),
     })}`
   );
 // id = งานอัปโหลด หรือฉบับจาก Drive (ดู แก้ค่า และจัดเรียงหน้าได้เหมือนกัน)

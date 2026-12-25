@@ -93,8 +93,15 @@ export default function Folder() {
   const [display, setDisplay] = useState(DEFAULT_DISPLAY);
   const { view, sort, filters } = display;
   const [filterOpen, setFilterOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState(""); // คำค้นที่ใช้จริงหลังหยุดพิมพ์
   const changeDisplay = (changes) => setDisplay((d) => ({ ...d, ...changes }));
   const refresh = () => setRefreshKey((k) => k + 1);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     let ignore = false;
@@ -110,14 +117,21 @@ export default function Folder() {
     };
   }, [refreshKey]);
 
-  const openFolder = (name, options) => setParams(name ? { folder: name } : {}, options);
+  const openFolder = (name, options) => {
+    setSearch("");
+    setQuery("");
+    setParams(name ? { folder: name } : {}, options);
+  };
   const changeTab = (id) => {
     setSubTab(id);
     openFolder(null);
   };
   const current = folderName ? folders?.find((f) => f.name === folderName) : null;
-  const sortedFolders = sort === "name-desc" ? folders?.toReversed() : folders;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const foundFolders = folders?.filter((f) => words.every((w) => f.name.toLowerCase().includes(w)));
+  const sortedFolders = sort === "name-desc" ? foundFolders?.toReversed() : foundFolders;
   const isTrash = subTab === "trash";
+  const searchLabel = isTrash ? "ค้นหาในถังขยะ" : folderName ? "ค้นหาในโฟลเดอร์นี้" : "ค้นหาด้วยชื่อโฟลเดอร์, ชื่อไฟล์";
   const nextView = view === "list" ? "grid" : "list";
   const viewLabel = nextView === "grid" ? "แสดงไฟล์แบบตาราง" : "แสดงไฟล์แบบรายการ";
 
@@ -138,7 +152,14 @@ export default function Folder() {
         <TabBar tabs={SUB_TABS} activeId={subTab} onChange={changeTab} />
         <div>
           <InputGroup>
-            <InputGroupInput placeholder="ค้นหาด้วยชื่อโฟลเดอร์, ชื่อไฟล์" />
+            <InputGroupInput
+              type="search"
+              aria-label={searchLabel}
+              placeholder={searchLabel}
+              maxLength={100}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
             <InputGroupAddon align="inline-end">
               <SearchIcon />
             </InputGroupAddon>
@@ -207,7 +228,7 @@ export default function Folder() {
       <section id={`panel-${subTab}`} role="tabpanel" aria-labelledby={`tab-${subTab}`} className="flex flex-col gap-4">
         {subTab === "trash" ? (
           <>
-            <UploadList key="trash" trash refreshKey={refreshKey} onChanged={refresh} />
+            <UploadList key={`trash:${query}`} trash query={query} refreshKey={refreshKey} onChanged={refresh} />
             <p className="text-center text-xs text-muted-foreground">
               รู้หรือไม่? ไฟล์ที่กู้คืนจะยังจำกัดการเข้าถึงอยู่ เปิดการเข้าถึงได้จากเมนูของไฟล์ในแท็บ “ไฟล์ของฉัน”
               <br />
@@ -234,7 +255,7 @@ export default function Folder() {
                 {current && <FolderMenu folder={current} onAction={setDialog} />}
               </div>
             ) : (
-              folders?.length > 0 && (
+              sortedFolders?.length > 0 && (
                 <ul aria-label="โฟลเดอร์" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                   {sortedFolders.map((f) => (
                     <li
@@ -260,8 +281,9 @@ export default function Folder() {
             )}
             {(!folderName || current) && (
               <UploadList
-                key={`${current?.id ?? "root"}:${sort}:${JSON.stringify(filters)}`}
-                folder={current?.id ?? "root"}
+                key={`${current?.id ?? "root"}:${sort}:${JSON.stringify(filters)}:${query}`}
+                folder={current?.id ?? (query ? undefined : "root")} // ค้นหาจากหน้าแรก: ค้นไฟล์ในทุกโฟลเดอร์
+                query={query}
                 folders={folders ?? []}
                 view={view}
                 sort={sort}
@@ -447,8 +469,8 @@ function FolderDialog({ mode, folder, onClose, onDone }) {
   );
 }
 
-// รายการงานอัปโหลดของผู้ใช้ trash = แสดงเฉพาะที่อยู่ในถังขยะ, folder = id ของโฟลเดอร์ หรือ "root" (นอกโฟลเดอร์)
-function UploadList({ trash = false, folder, folders, view = "list", sort, filters = NO_FILTERS, refreshKey, onChanged }) {
+// รายการงานอัปโหลดของผู้ใช้ trash = แสดงเฉพาะที่อยู่ในถังขยะ, folder = id ของโฟลเดอร์ หรือ "root" (นอกโฟลเดอร์) ไม่ส่ง = ทุกโฟลเดอร์, query = คำค้น
+function UploadList({ trash = false, folder, folders, view = "list", sort, filters = NO_FILTERS, query = "", refreshKey, onChanged }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
@@ -463,7 +485,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
     setLoading(true);
     setError(null);
     const { publish, created } = filters; // access ไม่ต้องส่ง: ทุกฉบับเป็นแบบเปิด
-    listUploads(page, PAGE_SIZE, { trash, folder, sort, publish, createdFrom: createdFromOf(created) })
+    listUploads(page, PAGE_SIZE, { trash, folder, sort, publish, createdFrom: createdFromOf(created), q: query })
       .then((res) => {
         if (ignore) return;
         const last = Math.max(1, Math.ceil(res.total / PAGE_SIZE));
@@ -476,7 +498,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
     return () => {
       ignore = true;
     };
-  }, [page, trash, folder, sort, filters, refreshKey]);
+  }, [page, trash, folder, sort, filters, query, refreshKey]);
 
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
@@ -511,7 +533,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
           ))}
         </div>
       ) : data.items.length === 0 ? (
-        <p className="flex justify-center text-brand/60">{trash ? "ไม่มีไฟล์ที่ถูกลบ" : hasFilters(filters) ? "ไม่มีไฟล์ที่ตรงกับตัวกรอง" : folder !== "root" ? "ยังไม่มีไฟล์ในโฟลเดอร์นี้" : folders.length > 0 ? "ไม่มีไฟล์นอกโฟลเดอร์" : "ยังไม่มีไฟล์ที่คุณอัปโหลด"}</p>
+        <p className="flex justify-center text-brand/60">{query ? "ไม่พบไฟล์ที่ตรงกับคำค้นหา" : trash ? "ไม่มีไฟล์ที่ถูกลบ" : hasFilters(filters) ? "ไม่มีไฟล์ที่ตรงกับตัวกรอง" : folder !== "root" ? "ยังไม่มีไฟล์ในโฟลเดอร์นี้" : folders.length > 0 ? "ไม่มีไฟล์นอกโฟลเดอร์" : "ยังไม่มีไฟล์ที่คุณอัปโหลด"}</p>
       ) : view === "grid" ? (
         <div
           aria-busy={loading}

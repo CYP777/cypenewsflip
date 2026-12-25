@@ -44,11 +44,22 @@ const PUBLISH_FILTERS = new Map([
   ["unpublished", () => ({ status: "unpublished" })],
   ["not_ready", () => ({})],
 ]);
+const SEARCH_MAX = 100;
 // ชื่อที่ผู้ใช้เห็นในรายการ (ตรงกับ issueLabel ใน frontend/src/lib/issue.js)
 const issueDateFormat = new Intl.DateTimeFormat("th-TH", {
   weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
 });
 const issueLabel = (it) => it.issueTitle || `ฉบับ${issueDateFormat.format(new Date(it.issueDate))}`;
+// id ของเอกสารตาม filter ที่ชื่อมีทุกคำใน words (ค้นจากชื่อที่แสดง ไฟล์ที่ไม่มีชื่อจึงค้นด้วยวันที่ได้)
+const searchIds = async (Model, filter, words) => {
+  const docs = await Model.find(filter, { issueTitle: 1, issueDate: 1 }).lean();
+  return docs
+    .filter((d) => {
+      const label = issueLabel(d).toLowerCase();
+      return words.every((w) => label.includes(w));
+    })
+    .map((d) => d._id);
+};
 // "YYYY-MM-DD" -> เที่ยงคืนเวลาไทยของวันนั้น, null = ไม่ถูกต้อง
 const bangkokMidnight = (v) => {
   const at = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00+07:00`) : null;
@@ -370,13 +381,14 @@ router.post("/issues/:id/reprocess", async (req, res, next) => {
 
 // ---------- อัปโหลดจากหน้า Admin ----------
 
-// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&createdFrom=][&title=]  งานอัปโหลดของผู้ใช้คนนี้
+// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&createdFrom=][&title=][&q=]  งานอัปโหลดของผู้ใช้คนนี้
 // folder=<id> รวมไฟล์จาก Drive และของคนอื่น (own = false) ที่ผู้ใช้คนนี้จัดเข้าโฟลเดอร์ไว้ด้วย
 // trash=1 = เฉพาะที่อยู่ในถังขยะ, ไม่ส่ง = เฉพาะที่ยังไม่ถูกลบ (เอกสารเก่าไม่มี deletedAt นับว่ายังไม่ถูกลบ)
 // folder=root = เฉพาะที่อยู่นอกโฟลเดอร์, ไม่ส่ง = ทุกโฟลเดอร์
 // sort=newest (ค่าเริ่มต้น) | oldest | name | name-desc
 // publish=published | scheduled | unpublished | not_ready, ไม่ส่ง = ทุกสถานะ
 // title= ชื่อตรงทั้งชื่อ (หน้าแก้ไขใช้หาไฟล์จาก URL)
+// q= คำค้นในชื่อที่แสดง (ทุกคำต้องเจอ) ถ้าไม่ส่ง folder จะรวมไฟล์จาก Drive และของคนอื่นในทุกโฟลเดอร์ของผู้ใช้คนนี้ด้วย
 // createdFrom=YYYY-MM-DD ตามเวลาไทย = สร้างตั้งแต่วันนั้นเป็นต้นมา
 // -> { items, total, page, limit } แต่ละรายการมี slug (null = ผู้อ่านยังเปิดไม่ได้)
 router.get("/uploads", async (req, res, next) => {
@@ -384,12 +396,14 @@ router.get("/uploads", async (req, res, next) => {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const trash = req.query.trash === "1";
-    const { folder, sort = "newest", publish, createdFrom, title } = req.query;
+    const { folder, sort = "newest", publish, createdFrom, title, q = "" } = req.query;
     if (folder !== undefined && folder !== "root" && !mongoose.isObjectIdOrHexString(folder))
       return res.status(400).json({ error: "invalid_folder" });
     if (!UPLOAD_SORTS.has(sort)) return res.status(400).json({ error: "invalid_sort" });
     if (publish !== undefined && !PUBLISH_FILTERS.has(publish)) return res.status(400).json({ error: "invalid_publish" });
     if (title !== undefined && typeof title !== "string") return res.status(400).json({ error: "invalid_title" });
+    if (typeof q !== "string" || q.length > SEARCH_MAX) return res.status(400).json({ error: "invalid_query" });
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const from = createdFrom === undefined ? undefined : bangkokMidnight(createdFrom);
     if (from === null) return res.status(400).json({ error: "invalid_date" });
     const filter = {
@@ -399,17 +413,23 @@ router.get("/uploads", async (req, res, next) => {
       ...(from && { createdAt: { $gte: from } }),
       ...(title !== undefined && { issueTitle: title }),
     };
-    // ฉบับจาก Drive/ของคนอื่นที่จัดไว้ในโฟลเดอร์นี้ (null = ไม่มี)
+    if (words.length) filter._id = { $in: await searchIds(Upload, filter, words) };
+    // ฉบับจาก Drive/ของคนอื่นที่จัดไว้ในโฟลเดอร์นี้ หรือทุกโฟลเดอร์เมื่อค้นหา (null = ไม่มี)
     let placed = null;
-    if (folder && folder !== "root" && !trash && publish !== "not_ready") {
-      const target = await Folder.findOne({ _id: folder, createdBy: req.member.id }, { issueIds: 1 }).lean();
-      if (target?.issueIds?.length)
+    const placedIn = new Map(); // id ของฉบับ -> id ของโฟลเดอร์
+    if ((folder ? folder !== "root" : words.length) && !trash && publish !== "not_ready") {
+      const targets = await Folder.find({ ...(folder && { _id: folder }), createdBy: req.member.id }, { issueIds: 1 }).lean();
+      for (const f of targets) for (const id of f.issueIds ?? []) placedIn.set(String(id), f._id);
+      const issueIds = targets.flatMap((f) => f.issueIds ?? []);
+      if (issueIds.length) {
         placed = {
-          ...(await placedFilter(req, target.issueIds)),
+          ...(await placedFilter(req, issueIds)),
           ...(from && { createdAt: { $gte: from } }),
           ...(title !== undefined && { issueTitle: title }),
           ...(publish && PUBLISH_FILTERS.get(publish)()),
         };
+        if (words.length) placed._id = { $in: await searchIds(Issue, placed, words) };
+      }
     }
     if (publish) {
       const issueIds = await Upload.distinct("issueId", filter);
@@ -461,7 +481,7 @@ router.get("/uploads", async (req, res, next) => {
         const thumb = issue?.cover?.thumb;
         return {
           ...(upload ? { ...uploadSummary(upload), own: !row.placed } : driveSummary(issue)),
-          ...(row.placed && { folderId: folder }),
+          ...(row.placed && { folderId: placedIn.get(String(row._id)) ?? null }),
           slug: publicSlug(issue),
           issueStatus: issue?.status ?? null,
           coverThumbUrl: thumb ? await signGet(thumb, SIGNED_URL_TTL) : null,
