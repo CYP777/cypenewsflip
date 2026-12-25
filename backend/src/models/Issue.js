@@ -44,6 +44,8 @@ const issueSchema = new Schema(
       ),
     ],
     settingsOverride: { type: Schema.Types.Mixed, default: undefined }, // ค่า Flipbook เฉพาะฉบับ
+    // เหมือน Upload.editor สำหรับฉบับจาก Drive ซึ่งไม่มีงานอัปโหลดให้เก็บ
+    editor: { type: Schema.Types.Mixed, default: undefined },
     lastError: { type: String, default: null },
   },
   { timestamps: true, collection: "issues" }

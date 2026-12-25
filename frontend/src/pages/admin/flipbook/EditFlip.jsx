@@ -37,7 +37,7 @@ function FindByName({ name }) {
   if (error) return <Message>โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่</Message>;
   if (!data) return <Loading />;
   if (data.items.length === 0)
-    return OBJECT_ID.test(name) ? <Navigate to={editPath({ id: name })} replace state={{ ...state, id: name }} /> : <Message>ไม่พบไฟล์นี้ หรือไฟล์ไม่ใช่ของคุณ</Message>;
+    return OBJECT_ID.test(name) ? <Navigate to={editPath({ id: name })} replace state={{ ...state, id: name }} /> : <Message>ไม่พบไฟล์นี้</Message>;
   if (data.items.length === 1)
     return <Navigate to={editPath(data.items[0])} replace state={{ ...state, id: data.items[0].id }} />;
   return (
@@ -59,7 +59,7 @@ function LoadUpload({ id }) {
   const { data: upload, error } = useFetch(id, () => getUpload(id));
 
   if (error?.status === 404 || error?.status === 400)
-    return <Message>ไม่พบไฟล์นี้ หรือไฟล์ไม่ใช่ของคุณ</Message>;
+    return <Message>ไม่พบไฟล์นี้</Message>;
   if (error) return <Message>โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่</Message>;
   if (!upload) return <Loading />;
   return <LiveEditor key={upload.id} initial={upload} />;
@@ -225,7 +225,7 @@ function Editor({ upload, onProcessing }) {
               setField={setField}
               banners={banners}
               slug={upload.slug}
-              titleRequired
+              titleRequired={!upload.fromDrive} // ฉบับจาก Drive ไม่มีชื่อได้ แสดงเป็นวันที่ฉบับแทน
             />
           )}
 

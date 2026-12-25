@@ -1,25 +1,23 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router";
-import { ArrowDownToLine, ArrowUpDown, Bolt, ChartPie, ChevronLeft, EllipsisVertical, FileText, Folder as FolderIcon, FolderOutput, FolderPlus, Funnel, LayoutGrid, List, Lock, Pencil, RefreshCw, RotateCcw, SearchIcon, Share2, Trash2, UnlockIcon } from "lucide-react";
-import { createFolder, deleteFolder, deleteUpload, listFolders, listUploads, moveUpload, renameFolder, restoreUpload, updateIssue } from "@/api";
+import { useSearchParams } from "react-router";
+import { ArrowUpDown, Bolt, ChartPie, ChevronLeft, EllipsisVertical, FileText, Folder as FolderIcon, FolderPlus, Funnel, LayoutGrid, List, Pencil, RefreshCw, RotateCcw, SearchIcon, Share2, Trash2 } from "lucide-react";
+import { createFolder, deleteFolder, listFolders, listUploads, renameFolder } from "@/api";
 import { TabBar } from "@/components/admin/TabBar";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
-import { Badge } from "@/components/reui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ACCESS_OPTIONS } from "@/lib/access";
-import { editPath, issueLabel } from "@/lib/issue";
+import { formatDateTime } from "@/lib/date";
+import { issueLabel } from "@/lib/issue";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
@@ -27,28 +25,11 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ListPagination } from "@/components/admin/ListPagination";
+import { AccessBadge, CardLink, DeleteFileDialog, EditLink, FileMenu, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
+import { useFileActions } from "./useFileActions";
 
 const PAGE_SIZE = 10;
-
-function EditLink({ upload, ...props }) {
-  const { pathname, search } = useLocation();
-  return <Link to={editPath(upload)} state={{ id: upload.id, from: pathname + search }} {...props} />;
-}
-
-function CardLink({ upload }) {
-  return (
-    <EditLink
-      upload={upload}
-      className="outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-brand/50 focus-visible:after:ring-inset"
-    >
-      {issueLabel(upload)}
-    </EditLink>
-  );
-}
-
-const formatDateTime = (iso) =>
-  new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const SUB_TABS = [
   { id: "files", label: "ไฟล์ของฉัน" },
@@ -466,102 +447,16 @@ function FolderDialog({ mode, folder, onClose, onDone }) {
   );
 }
 
-const FILE_ERRORS = {
-  upload_in_progress: "ไฟล์นี้กำลังประมวลผล กรุณาลองใหม่เมื่อเสร็จแล้ว",
-  not_found: "ไม่พบไฟล์นี้แล้ว",
-};
-const fileErrorText = (err) => FILE_ERRORS[err.message] ?? "กรุณาลองใหม่";
-
-function DeleteFileDialog({ upload, onClose, onDeleted }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  const deleteFile = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      await deleteUpload(upload.id);
-      onDeleted();
-    } catch (err) {
-      setError(`ลบไฟล์ไม่สำเร็จ ${fileErrorText(err)}`);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent>
-        <DialogTitle>ลบไฟล์</DialogTitle>
-        <DialogDescription className="wrap-break-word">
-          ลบ “{issueLabel(upload)}” ใช่ไหม ไฟล์จะย้ายไปถังขยะ และผู้อ่านจะเปิดเอกสารนี้ไม่ได้อีก
-        </DialogDescription>
-        {error && <p role="alert" className="text-destructive">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>ยกเลิก</DialogClose>
-          <Button type="button" variant="destructive" disabled={busy} onClick={deleteFile}>ลบไฟล์</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// เมนู ⋮ ของไฟล์: จำกัด/เปิดการเข้าถึง ลบ ย้ายไปโฟลเดอร์อื่น หรือนำออกจากโฟลเดอร์
-function FileMenu({ upload, folders, disabled, onMove, onRestrict, onDelete }) {
-  const restricted = upload.issueStatus === "unpublished";
-  const targets = folders.filter((f) => f.id !== upload.folderId);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={<Button variant="ghost" disabled={disabled} aria-label={`ตัวเลือกของ ${issueLabel(upload)}`} />}
-      >
-        <EllipsisVertical />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>ตัวเลือกอื่น</DropdownMenuLabel>
-          <DropdownMenuItem disabled={!upload.issueStatus} onClick={() => onRestrict(upload, !restricted)}>
-            {restricted ? <UnlockIcon /> : <Lock />}
-            <span className="truncate">{restricted ? "เปิดการเข้าถึง" : "จำกัดการเข้าถึง"}</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" disabled={upload.status === "processing"} onClick={() => onDelete(upload)}>
-            <Trash2 />
-            <span className="truncate">ลบไฟล์</span>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>ย้ายไปโฟลเดอร์</DropdownMenuLabel>
-          {targets.map((f) => (
-            <DropdownMenuItem key={f.id} onClick={() => onMove(upload.id, f.id)}>
-              <FolderIcon />
-              <span className="truncate">{f.name}</span>
-            </DropdownMenuItem>
-          ))}
-          {targets.length === 0 && <DropdownMenuItem disabled>ยังไม่มีโฟลเดอร์อื่น</DropdownMenuItem>}
-        </DropdownMenuGroup>
-        {upload.folderId && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onMove(upload.id, null)}>
-              <FolderOutput />
-              นำออกจากโฟลเดอร์
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 // รายการงานอัปโหลดของผู้ใช้ trash = แสดงเฉพาะที่อยู่ในถังขยะ, folder = id ของโฟลเดอร์ หรือ "root" (นอกโฟลเดอร์)
 function UploadList({ trash = false, folder, folders, view = "list", sort, filters = NO_FILTERS, refreshKey, onChanged }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState("");
+  const { busy, error: actionError, move, restore: restoreFile, restrict: restrictFile } = useFileActions(onChanged);
   const [deleting, setDeleting] = useState(null); // ไฟล์ที่กำลังยืนยันการลบ
   const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
+  const [sharing, setSharing] = useState(null); // ไฟล์ที่กำลังแชร์
 
   useEffect(() => {
     let ignore = false; // กันผลของหน้าเก่ามาทับเมื่อกดเปลี่ยนหน้าเร็ว ๆ
@@ -582,27 +477,6 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
       ignore = true;
     };
   }, [page, trash, folder, sort, filters, refreshKey]);
-
-  const runAction = async (action, failText) => {
-    setBusy(true);
-    setActionError("");
-    try {
-      await action();
-    } catch (err) {
-      setActionError(`${failText} ${fileErrorText(err)}`);
-    } finally {
-      setBusy(false);
-      onChanged(); // โหลดรายการและจำนวนไฟล์ในโฟลเดอร์ใหม่
-    }
-  };
-  const move = (id, target) => runAction(() => moveUpload(id, target), "ย้ายไฟล์ไม่สำเร็จ");
-  const restoreFile = (upload) => runAction(() => restoreUpload(upload.id), "กู้คืนไฟล์ไม่สำเร็จ");
-  // จำกัด = ถอนการเผยแพร่ ผู้อ่านเปิดไม่ได้จนกว่าจะเปิดการเข้าถึงอีกครั้ง
-  const restrictFile = (upload, restricted) =>
-    runAction(
-      () => updateIssue(upload.issueId, { status: restricted ? "unpublished" : "ready" }),
-      "เปลี่ยนการเข้าถึงไม่สำเร็จ"
-    );
 
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
@@ -691,17 +565,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
               <CardHeader className="min-w-0 flex-1 px-0">
                 <CardTitle className="truncate">{trash ? issueLabel(u) : <CardLink upload={u} />}</CardTitle>
                 <CardDescription>สร้างเมื่อ {formatDateTime(u.createdAt)}</CardDescription>
-                {u.issueStatus === "unpublished" ? (
-                  <Badge className="bg-muted text-muted-foreground">
-                    <Lock />
-                    จำกัดการเข้าถึง
-                  </Badge>
-                ) : (
-                  <Badge className="bg-brand/30 text-brand">
-                    <UnlockIcon />
-                    การเข้าถึงแบบเปิด
-                  </Badge>
-                )}
+                <AccessBadge status={u.issueStatus} />
                 {u.status === "failed" && u.error && (
                   <CardDescription className="text-destructive">{u.error}</CardDescription>
                 )}
@@ -727,8 +591,9 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                   >
                     <Pencil />แก้ไขหน้า
                   </Button>
-                  <Button variant="ghost"><ArrowDownToLine />ดาวน์โหลด</Button>
-                  <Button variant="ghost"><Share2 />แชร์</Button>
+                  <Button variant="ghost" aria-haspopup="dialog" onClick={() => setSharing(u)}>
+                    <Share2 />แชร์
+                  </Button>
                   <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
                   <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDelete={setDeleting} />
                 </CardAction>}
@@ -749,6 +614,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
           }}
         />
       )}
+      {sharing && <ShareDialog issue={sharing} onClose={() => setSharing(null)} />}
       {ordering && (
         <PageOrderDialog
           upload={ordering}

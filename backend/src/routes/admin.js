@@ -6,7 +6,7 @@ import { AuditLog, Folder, Issue, Job, Upload } from "../models/index.js";
 import { copyObject, getObjectStream, objectSize, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
-import foldersRouter from "./folders.js";
+import foldersRouter, { placedFilter } from "./folders.js";
 import { issueSlug, visible } from "./issue.js";
 import membersRouter from "./members.js";
 
@@ -151,6 +151,9 @@ const SUMMARY_FIELDS = {
   "sourceFile.uploadId": 1,
 };
 
+// slug ของฉบับที่ผู้อ่านเปิดได้แล้ว (ต้องโหลด code มาด้วย) null = ยังเปิดไม่ได้
+const publicSlug = (it) => (it?.status === "ready" && it.publishAt <= new Date() ? issueSlug(it) : null);
+
 const uploadSummary = (u) => ({
   id: u._id,
   issueId: u.issueId,
@@ -232,28 +235,55 @@ router.get("/issues", async (req, res, next) => {
 });
 
 // GET /api/admin/recent?page=1&limit=10[&source=drive|upload]  ฉบับที่แก้ไขล่าสุดก่อน
-// source=drive = ดึงมาจาก Google Drive, source=upload = อัปโหลดจากหน้า Admin, ไม่ส่ง = ทั้งหมด
-// -> { items, total, page, limit }
-const SOURCE_FILTERS = {
-  drive: { "sourceFile.driveFileId": { $exists: true } },
-  upload: { "sourceFile.uploadId": { $exists: true } },
-};
+// source=drive = ดึงมาจาก Google Drive, source=upload = ที่ผู้ใช้คนนี้อัปโหลด, ไม่ส่ง = ทั้งหมด (ไม่รวมไฟล์ในถังขยะ)
+// -> { items, total, page, limit } แต่ละรายการมี slug (null = ผู้อ่านยังเปิดไม่ได้)
+//    upload = งานอัปโหลด (null = มาจาก Drive) upload.own = เป็นของผู้ใช้คนนี้ และ fromDrive = มาจาก Drive
+const RECENT_FILTERS = new Map([
+  [undefined, async () => ({ "sourceFile.uploadId": { $nin: await Upload.distinct("_id", { deletedAt: { $ne: null } }) } })],
+  ["drive", async () => ({ "sourceFile.driveFileId": { $exists: true } })],
+  [
+    "upload",
+    async (req) => ({
+      "sourceFile.uploadId": { $in: await Upload.distinct("_id", { createdBy: req.member.id, deletedAt: null }) },
+    }),
+  ],
+]);
 router.get("/recent", async (req, res, next) => {
   try {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
-    const { source } = req.query;
-    if (source !== undefined && !SOURCE_FILTERS[source]) return res.status(400).json({ error: "invalid_source" });
-    const filter = SOURCE_FILTERS[source] ?? {};
+    const recentFilter = RECENT_FILTERS.get(req.query.source);
+    if (!recentFilter) return res.status(400).json({ error: "invalid_source" });
+    const filter = await recentFilter(req);
     const [list, total] = await Promise.all([
-      Issue.find(filter, SUMMARY_FIELDS)
+      Issue.find(filter, { ...SUMMARY_FIELDS, code: 1, "sourceFile.driveFileId": 1 })
         .sort({ updatedAt: -1, _id: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
       Issue.countDocuments(filter),
     ]);
-    res.json({ items: await Promise.all(list.map(toSummary)), total, page, limit });
+    const uploads = await Upload.find({
+      _id: { $in: list.map((it) => it.sourceFile?.uploadId).filter(Boolean) },
+      deletedAt: null,
+    }).lean();
+    const byId = new Map(uploads.map((u) => [String(u._id), u]));
+    const folders = await Folder.find({ createdBy: req.member.id, issueIds: { $in: list.map((it) => it._id) } }).lean();
+    const placedIn = new Map(folders.flatMap((f) => f.issueIds.map((id) => [String(id), f._id])));
+    const items = await Promise.all(
+      list.map(async (it) => {
+        const upload = byId.get(String(it.sourceFile?.uploadId));
+        const own = Boolean(upload) && isOwn(req, upload);
+        return {
+          ...(await toSummary(it)),
+          slug: publicSlug(it),
+          upload: upload ? { ...uploadSummary(upload), own } : null,
+          folderId: (own ? upload.folderId : placedIn.get(String(it._id))) ?? null, // โฟลเดอร์ของผู้ใช้คนนี้
+          fromDrive: Boolean(it.sourceFile?.driveFileId),
+        };
+      })
+    );
+    res.json({ items, total, page, limit });
   } catch (e) {
     next(e);
   }
@@ -335,13 +365,14 @@ router.post("/issues/:id/reprocess", async (req, res, next) => {
 // ---------- อัปโหลดจากหน้า Admin ----------
 
 // GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&createdFrom=][&title=]  งานอัปโหลดของผู้ใช้คนนี้
+// folder=<id> รวมไฟล์จาก Drive และของคนอื่น (own = false) ที่ผู้ใช้คนนี้จัดเข้าโฟลเดอร์ไว้ด้วย
 // trash=1 = เฉพาะที่อยู่ในถังขยะ, ไม่ส่ง = เฉพาะที่ยังไม่ถูกลบ (เอกสารเก่าไม่มี deletedAt นับว่ายังไม่ถูกลบ)
 // folder=root = เฉพาะที่อยู่นอกโฟลเดอร์, ไม่ส่ง = ทุกโฟลเดอร์
 // sort=newest (ค่าเริ่มต้น) | oldest | name | name-desc
 // publish=published | scheduled | unpublished | not_ready, ไม่ส่ง = ทุกสถานะ
 // title= ชื่อตรงทั้งชื่อ (หน้าแก้ไขใช้หาไฟล์จาก URL)
 // createdFrom=YYYY-MM-DD ตามเวลาไทย = สร้างตั้งแต่วันนั้นเป็นต้นมา
-// -> { items, total, page, limit }
+// -> { items, total, page, limit } แต่ละรายการมี slug (null = ผู้อ่านยังเปิดไม่ได้)
 router.get("/uploads", async (req, res, next) => {
   try {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
@@ -358,37 +389,74 @@ router.get("/uploads", async (req, res, next) => {
     const filter = {
       createdBy: req.member.id,
       deletedAt: trash ? { $ne: null } : null,
-      ...(folder && { folderId: folder === "root" ? null : folder }),
+      ...(folder && { folderId: folder === "root" ? null : new mongoose.Types.ObjectId(folder) }),
       ...(from && { createdAt: { $gte: from } }),
       ...(title !== undefined && { issueTitle: title }),
     };
+    // ฉบับจาก Drive/ของคนอื่นที่จัดไว้ในโฟลเดอร์นี้ (null = ไม่มี)
+    let placed = null;
+    if (folder && folder !== "root" && !trash && publish !== "not_ready") {
+      const target = await Folder.findOne({ _id: folder, createdBy: req.member.id }, { issueIds: 1 }).lean();
+      if (target?.issueIds?.length)
+        placed = {
+          ...(await placedFilter(req, target.issueIds)),
+          ...(from && { createdAt: { $gte: from } }),
+          ...(title !== undefined && { issueTitle: title }),
+          ...(publish && PUBLISH_FILTERS.get(publish)()),
+        };
+    }
     if (publish) {
       const issueIds = await Upload.distinct("issueId", filter);
       const matched = await Issue.distinct("_id", { _id: { $in: issueIds }, ...PUBLISH_FILTERS.get(publish)() });
       filter.issueId = publish === "not_ready" ? { $nin: matched } : { $in: matched };
     }
-    const query = Upload.find(filter).sort(UPLOAD_SORTS.get(sort));
+    // เรียงและแบ่งหน้ารวมกันทั้งสองแหล่ง แล้วค่อยโหลดข้อมูลเฉพาะหน้าที่ขอ
+    const keys = { createdAt: 1, issueTitle: 1 };
+    const query = Upload.aggregate([
+      { $match: filter },
+      { $project: keys },
+      ...(placed
+        ? [
+            {
+              $unionWith: {
+                coll: Issue.collection.name,
+                pipeline: [{ $match: placed }, { $project: { ...keys, placed: { $literal: true } } }],
+              },
+            },
+          ]
+        : []),
+      { $sort: UPLOAD_SORTS.get(sort) },
+      { $skip: (page - 1) * limit },
+      { $limit: limit },
+    ]);
     // เรียงชื่อแบบไทยและนับเลข (ฉบับ 2 ก่อน ฉบับ 10) เหมือนรายการโฟลเดอร์
     if (sort.startsWith("name")) query.collation({ locale: "th", numericOrdering: true });
-    const [list, total] = await Promise.all([
-      query
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
+    const [rows, ownTotal, placedTotal] = await Promise.all([
+      query,
       Upload.countDocuments(filter),
+      placed ? Issue.countDocuments(placed) : 0,
     ]);
+    const total = ownTotal + placedTotal;
+    const placedIds = rows.filter((r) => r.placed).map((r) => r._id);
+    const uploads = await Upload.find({
+      $or: [{ _id: { $in: rows.filter((r) => !r.placed).map((r) => r._id) } }, { issueId: { $in: placedIds }, deletedAt: null }],
+    }).lean();
     // ภาพปกและสถานะการเผยแพร่มาจากฉบับที่งานนี้สร้าง (ยังไม่เสร็จ/ล้มเหลว = ยังไม่มีฉบับ -> null)
     const issues = await Issue.find(
-      { _id: { $in: list.map((u) => u.issueId) } },
-      { "cover.thumb": 1, status: 1 }
+      { _id: { $in: [...placedIds, ...uploads.map((u) => u.issueId)] } },
+      { ...SUMMARY_FIELDS, code: 1, createdAt: 1 }
     ).lean();
-    const byId = new Map(issues.map((it) => [String(it._id), it]));
+    const issueById = new Map(issues.map((it) => [String(it._id), it]));
+    const uploadById = new Map(uploads.map((u) => [String(u._id), u]));
     const items = await Promise.all(
-      list.map(async (u) => {
-        const issue = byId.get(String(u.issueId));
+      rows.map(async (row) => {
+        const upload = uploadById.get(String(row.placed ? issueById.get(String(row._id))?.sourceFile?.uploadId : row._id));
+        const issue = issueById.get(String(row.placed ? row._id : upload?.issueId));
         const thumb = issue?.cover?.thumb;
         return {
-          ...uploadSummary(u),
+          ...(upload ? { ...uploadSummary(upload), own: !row.placed } : driveSummary(issue)),
+          ...(row.placed && { folderId: folder }),
+          slug: publicSlug(issue),
           issueStatus: issue?.status ?? null,
           coverThumbUrl: thumb ? await signGet(thumb, SIGNED_URL_TTL) : null,
         };
@@ -404,27 +472,47 @@ const sourceNoOf = (page) => page.sourceNo ?? page.pageNo;
 
 // งานอัปโหลดของตัวเองที่ไม่อยู่ในถังขยะ
 const ownUpload = (req) => ({ _id: req.params.id, createdBy: req.member.id, deletedAt: null });
+// งานอัปโหลดของใครก็ได้: ทุกคนในหน้า Admin แก้ค่าและจัดเรียงหน้าได้ ส่วนลบและดาวน์โหลดเป็นของเจ้าของ
+const anyUpload = (req) => ({ _id: req.params.id, deletedAt: null });
+const isOwn = (req, upload) => upload.createdBy === req.member.id;
+// ฉบับจาก Google Drive ไม่มีงานอัปโหลดและไม่มีเจ้าของ: แก้ได้ทุกคนเช่นกัน โดยใช้ id ของฉบับแทน id งานอัปโหลด
+// (ดู แก้ค่า และจัดเรียงหน้า ส่วนลบและดาวน์โหลดมีเฉพาะงานอัปโหลด จัดเข้าโฟลเดอร์ดู PUT /folders/issues/:id)
+const driveIssue = (req) => ({ _id: req.params.id, "sourceFile.driveFileId": { $exists: true } });
+const driveSummary = (it) => ({
+  id: it._id,
+  issueId: it._id,
+  issueDate: it.issueDate,
+  issueTitle: it.issueTitle ?? null,
+  category: it.category ?? null,
+  publishAt: it.publishAt,
+  status: "done", // มีฉบับแล้ว = แปลงเสร็จแล้ว
+  error: null,
+  version: it.version ?? null,
+  pageCount: it.pageCount ?? null,
+  createdAt: it.createdAt,
+  folderId: null,
+  fromDrive: true,
+});
 
-// GET /api/admin/uploads/:id  ข้อมูลสำหรับหน้าแก้ไข (ของตัวเองเท่านั้น)
+// GET /api/admin/uploads/:id  ข้อมูลสำหรับหน้าแก้ไข (งานอัปโหลดของทุกคน หรือฉบับจาก Drive) own = เป็นของผู้ใช้คนนี้
 // slug = null ถ้าผู้อ่านยังเปิดไม่ได้, pages ว่าง = ยังประมวลผลไม่เสร็จ
 // sources: ไฟล์ต้นฉบับตามลำดับ ใช้ทำตัวอย่างเมื่อยังไม่มี pages (url = null คือ PDF ให้ขอจาก /files/:index)
 router.get("/uploads/:id", async (req, res, next) => {
   try {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
-    const upload = await Upload.findOne(ownUpload(req)).lean();
-    if (!upload) return res.status(404).json({ error: "not_found" });
-    const [issue, published] = await Promise.all([
-      Issue.findById(upload.issueId, { issueDate: 1, daily: 1, code: 1, pages: 1 }).lean(),
-      Issue.exists({ _id: upload.issueId, ...visible() }),
-    ]);
+    const upload = await Upload.findOne(anyUpload(req)).lean();
+    const issue = await (upload ? Issue.findById(upload.issueId) : Issue.findOne(driveIssue(req))).lean();
+    if (!upload && !issue) return res.status(404).json({ error: "not_found" });
+    const published = issue && (await Issue.exists({ _id: issue._id, ...visible() }));
+    const { settingsOverride, editor } = upload ?? issue;
     res.json({
-      ...uploadSummary(upload),
-      toolbarPosition: upload.settingsOverride?.toolbarPosition ?? null,
-      design: upload.settingsOverride?.design ?? null,
-      editor: upload.editor ?? null,
+      ...(upload ? { ...uploadSummary(upload), own: isOwn(req, upload) } : driveSummary(issue)),
+      toolbarPosition: settingsOverride?.toolbarPosition ?? null,
+      design: settingsOverride?.design ?? null,
+      editor: editor ?? null,
       slug: published ? issueSlug(issue) : null,
       viewer: req.member.label,
-      sources: issue?.pages?.length
+      sources: !upload || issue?.pages?.length
         ? []
         : await Promise.all(
             upload.files.map(async (f) => ({
@@ -447,12 +535,12 @@ router.get("/uploads/:id", async (req, res, next) => {
   }
 });
 
-// GET /api/admin/uploads/:id/files/:index  PDF ต้นฉบับ (ของตัวเองเท่านั้น)
+// GET /api/admin/uploads/:id/files/:index  PDF ต้นฉบับ สำหรับตัวอย่างในหน้าแก้ไข
 // ส่งผ่าน API เพราะ pdf.js ต้องอ่านเนื้อไฟล์ แต่ CORS ของ bucket เปิดให้เบราว์เซอร์แค่ PUT
 router.get("/uploads/:id/files/:index", async (req, res, next) => {
   try {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
-    const upload = await Upload.findOne(ownUpload(req), { files: 1 }).lean();
+    const upload = await Upload.findOne(anyUpload(req), { files: 1 }).lean();
     const file = /^\d+$/.test(req.params.index) ? upload?.files[Number(req.params.index)] : null;
     if (file?.type !== "application/pdf") return res.status(404).json({ error: "not_found" });
     const { body, size } = await getObjectStream(file.key);
@@ -471,8 +559,8 @@ router.get("/uploads/:id/pages/:pageNo", async (req, res, next) => {
     const { size = "read" } = req.query;
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
     if (size !== "read" && size !== "zoom") return res.status(400).json({ error: "invalid_size" });
-    const upload = await Upload.findOne(ownUpload(req), { issueId: 1 }).lean();
-    const issue = upload && (await Issue.findById(upload.issueId, { pages: 1 }).lean());
+    const upload = await Upload.findOne(anyUpload(req), { issueId: 1 }).lean();
+    const issue = await Issue.findOne(upload ? { _id: upload.issueId } : driveIssue(req), { pages: 1 }).lean();
     const page = issue?.pages.find((p) => p.pageNo === Number(req.params.pageNo));
     if (!page) return res.status(404).json({ error: "not_found" });
     res.json({ url: await signGet(page.images[size], SIGNED_URL_TTL) });
@@ -481,7 +569,7 @@ router.get("/uploads/:id/pages/:pageNo", async (req, res, next) => {
   }
 });
 
-// PATCH /api/admin/uploads/:id  (ของตัวเองเท่านั้น) ส่งเฉพาะค่าที่ต้องการแก้
+// PATCH /api/admin/uploads/:id  (งานอัปโหลดของทุกคน หรือฉบับจาก Drive; folderId เฉพาะของตัวเอง) ส่งเฉพาะค่าที่ต้องการแก้
 // { folderId?: <id> | null, issueTitle?, category?, settings?: { toolbarPosition?: { mobile, desktop }, design? }, editor? }
 router.patch("/uploads/:id", async (req, res, next) => {
   try {
@@ -515,27 +603,39 @@ router.patch("/uploads/:id", async (req, res, next) => {
     const set = { ...content, ...(folderId !== undefined && { folderId }), ...(editor && { editor }) };
     // worker อ่านค่าไปตั้งแต่เริ่มงาน (queued -> processing) และเขียนทับฉบับตอนจบ: แก้ระหว่างนั้นค่าจะหาย จึงให้รอก่อน
     // ยังรอคิวอยู่แก้ได้ worker จะได้ค่าล่าสุดไปใช้
+    // folderId ของงานอัปโหลดเป็นของเจ้าของ คนอื่นจัดเข้าโฟลเดอร์ตัวเองผ่าน PUT /folders/issues/:id
+    const target = folderId === undefined ? anyUpload(req) : ownUpload(req);
     const before = await Upload.findOneAndUpdate(
-      { ...ownUpload(req), ...(editing && { status: { $ne: "processing" } }) },
+      { ...target, ...(editing && { status: { $ne: "processing" } }) },
       { $set: set },
       { returnDocument: "before" }
     ).lean();
-    if (!before) {
-      const busy = editing && (await Upload.exists(ownUpload(req)));
-      return busy ? res.status(409).json({ error: "upload_in_progress" }) : res.status(404).json({ error: "not_found" });
-    }
-    if (editing) {
-      await Issue.updateOne({ _id: before.issueId }, { $set: content });
-      const { toolbarPosition, design } = before.settingsOverride ?? {};
-      const old = { issueTitle: before.issueTitle, category: before.category, toolbarPosition, design };
-      await audit(req, "issue.edited", before.issueId, old, {
+    const auditEdit = (issueId, { issueTitle, category, settingsOverride }) => {
+      const { toolbarPosition, design } = settingsOverride ?? {};
+      const old = { issueTitle, category, toolbarPosition, design };
+      return audit(req, "issue.edited", issueId, old, {
         ...old,
         ...(content.issueTitle && { issueTitle: content.issueTitle }),
         ...(content.category && { category: content.category }),
         ...parsed,
       });
+    };
+    if (!before) {
+      if (editing && (await Upload.exists(target))) return res.status(409).json({ error: "upload_in_progress" });
+      // worker ไม่เขียนทับค่าพวกนี้ของฉบับจาก Drive จึงแก้ได้ตลอด
+      const issue =
+        folderId === undefined
+          ? await Issue.findOneAndUpdate(driveIssue(req), { $set: set }, { returnDocument: "before" }).lean()
+          : null;
+      if (!issue) return res.status(404).json({ error: "not_found" });
+      if (editing) await auditEdit(issue._id, issue);
+      return res.json(driveSummary({ ...issue, ...set }));
     }
-    res.json(uploadSummary({ ...before, ...set }));
+    if (editing) {
+      await Issue.updateOne({ _id: before.issueId }, { $set: content });
+      await auditEdit(before.issueId, before);
+    }
+    res.json({ ...uploadSummary({ ...before, ...set }), own: isOwn(req, before) });
   } catch (e) {
     next(e);
   }
@@ -598,18 +698,18 @@ router.post("/uploads/:id/restore", async (req, res, next) => {
   }
 });
 
-// PUT /api/admin/uploads/:id/page-order  { order: [sourceNo, ...] }  จัดเรียงหน้า (ของตัวเองเท่านั้น)
+// PUT /api/admin/uploads/:id/page-order  { order: [sourceNo, ...] }  จัดเรียงหน้า (งานอัปโหลดของทุกคน หรือฉบับจาก Drive)
 // order ต้องมีทุกหน้าครบ หน้าละครั้ง
 router.put("/uploads/:id/page-order", async (req, res, next) => {
   try {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
-    const upload = await Upload.findOne(ownUpload(req), { issueId: 1 }).lean();
-    if (!upload) return res.status(404).json({ error: "not_found" });
+    const upload = await Upload.findOne(anyUpload(req), { issueId: 1 }).lean();
     // ฉบับอาจถูกแทนที่ด้วยไฟล์อื่นไปแล้ว (Drive หรืองานอัปโหลดอื่น)
     const issue = await Issue.findOne(
-      { _id: upload.issueId, "sourceFile.uploadId": upload._id },
+      upload ? { _id: upload.issueId, "sourceFile.uploadId": upload._id } : driveIssue(req),
       { pages: 1, cover: 1, storagePrefix: 1, version: 1 }
     ).lean();
+    if (!upload && !issue) return res.status(404).json({ error: "not_found" });
     if (!issue?.pages?.length) return res.status(409).json({ error: "pages_not_ready" });
 
     const { order } = req.body ?? {};
@@ -623,11 +723,14 @@ router.put("/uploads/:id/page-order", async (req, res, next) => {
       return res.status(400).json({ error: "invalid_order" });
 
     // เก็บที่งานอัปโหลดก่อน: ถ้า worker เริ่มทำใหม่หลังจากนี้จะได้ลำดับล่าสุดไปใช้
-    const saved = await Upload.updateOne(
-      { ...ownUpload(req), status: { $nin: ACTIVE_UPLOAD } },
-      { $set: { pageOrder: order } }
-    );
-    if (!saved.matchedCount) return res.status(409).json({ error: "upload_in_progress" });
+    // (ฉบับจาก Drive: worker อ่านลำดับจาก pages ของฉบับเอง)
+    if (upload) {
+      const saved = await Upload.updateOne(
+        { ...anyUpload(req), status: { $nin: ACTIVE_UPLOAD } },
+        { $set: { pageOrder: order } }
+      );
+      if (!saved.matchedCount) return res.status(409).json({ error: "upload_in_progress" });
+    }
 
     const pages = order.map((n, i) => ({ ...bySource.get(n), pageNo: i + 1, sourceNo: n }));
     // ปกต้องเป็นหน้าแรกเสมอ worker ทำไฟล์ปกไว้เฉพาะจากภาพหน้า 1 ของเวอร์ชันนั้น หน้าอื่นใช้ภาพของหน้านั้นแทน

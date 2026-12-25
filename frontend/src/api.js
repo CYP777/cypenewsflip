@@ -1,3 +1,4 @@
+import { isOwnUpload } from "@/lib/issue";
 import { embedToken, isFramed, refreshToken } from "@/lib/embed";
 const BASE = import.meta.env.VITE_API_URL ?? "";
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN;
@@ -75,6 +76,7 @@ export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort,
       ...(title && { title }),
     })}`
   );
+// id = งานอัปโหลด หรือฉบับจาก Drive (ดู แก้ค่า และจัดเรียงหน้าได้เหมือนกัน)
 // ข้อมูลสำหรับหน้าแก้ไข -> { ...งานอัปโหลด, toolbarPosition, design, editor, slug, viewer, pages, sources }
 export const getUpload = (id) => get(`/api/admin/uploads/${encodeURIComponent(id)}`);
 export const getUploadPageUrl = (id, pageNo, size = "read") =>
@@ -93,13 +95,18 @@ export const deleteUpload = (id) =>
 // นำออกจากถังขยะ (ยังไม่เผยแพร่จนกว่าจะเปิดการเข้าถึง)
 export const restoreUpload = (id) =>
   request(`/api/admin/uploads/${encodeURIComponent(id)}/restore`, { method: "POST", body: {} });
-export const moveUpload = (id, folderId) => updateUpload(id, { folderId });
+// ย้ายเข้าโฟลเดอร์ของตัวเอง (null = นำออก) ไฟล์จาก Drive และของคนอื่นอ้างด้วย id ของฉบับ
+export const moveFile = (file, folderId) =>
+  isOwnUpload(file)
+    ? updateUpload(file.id, { folderId })
+    : request(`/api/admin/folders/issues/${encodeURIComponent(file.issueId)}`, { method: "PUT", body: { folderId } });
 // โฟลเดอร์ของผู้ใช้คนนี้ -> [{ id, name, fileCount }]
 export const listFolders = () => get("/api/admin/folders");
 export const createFolder = (name) => request("/api/admin/folders", { method: "POST", body: { name } });
 export const renameFolder = (id, name) => request(`/api/admin/folders/${id}`, { method: "PATCH", body: { name } });
 export const deleteFolder = (id) => request(`/api/admin/folders/${id}`, { method: "DELETE", body: {} });
-// ฉบับที่แก้ไขล่าสุดทีละหน้า source: "drive" | "upload" | undefined (ทั้งหมด) -> { items, total, page, limit }
+// ฉบับที่แก้ไขล่าสุดทีละหน้า source: "drive" | "upload" (ของผู้ใช้คนนี้) | undefined (ทั้งหมด) -> { items, total, page, limit }
+// item.slug = null ถ้าผู้อ่านยังเปิดไม่ได้, item.upload = null ถ้ามาจาก Drive, item.upload.own = เป็นไฟล์ของผู้ใช้คนนี้
 export const listRecentIssues = (page = 1, limit = 10, { source } = {}) =>
   get(`/api/admin/recent?${new URLSearchParams({ page, limit, ...(source && { source }) })}`);
 // สมาชิกทีละหน้า (เฉพาะ admin) filters: { status, role, q } -> { items, total, counts, page, limit }

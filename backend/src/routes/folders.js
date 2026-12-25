@@ -1,6 +1,6 @@
 import { Router } from "express";
 import mongoose from "mongoose";
-import { Folder, Upload } from "../models/index.js";
+import { Folder, Issue, Upload } from "../models/index.js";
 
 // ใช้ต่อจาก routes/admin.js (ผ่าน requireAdmin + กัน CSRF แล้ว) ทุกคนเห็นและแก้ได้เฉพาะโฟลเดอร์ของตัวเอง
 const router = Router();
@@ -11,8 +11,24 @@ const parseName = (v) => {
   return name && name.length <= NAME_MAX ? name : null;
 };
 const toFolder = (f, fileCount) => ({ id: f._id, name: f.name, fileCount });
-const countFiles = (req, folderId) =>
-  Upload.countDocuments({ createdBy: req.member.id, folderId, deletedAt: null });
+// filter ของฉบับใน issueIds ที่ยังแสดงได้: ไม่รวมฉบับที่ไฟล์อยู่ในถังขยะ
+// หรือถูกแทนที่ด้วยไฟล์ที่ผู้ใช้คนนี้อัปโหลด (ไฟล์นั้นอยู่ในโฟลเดอร์ตาม Upload.folderId แล้ว)
+export const placedFilter = async (req, issueIds) => ({
+  _id: { $in: issueIds },
+  "sourceFile.uploadId": {
+    $nin: await Upload.distinct("_id", {
+      issueId: { $in: issueIds },
+      $or: [{ createdBy: req.member.id }, { deletedAt: { $ne: null } }],
+    }),
+  },
+});
+const countFiles = async (req, { _id, issueIds = [] }) => {
+  const [own, placed] = await Promise.all([
+    Upload.countDocuments({ createdBy: req.member.id, folderId: _id, deletedAt: null }),
+    issueIds.length ? Issue.countDocuments(await placedFilter(req, issueIds)) : 0,
+  ]);
+  return own + placed;
+};
 
 router.param("id", (_req, res, next, id) =>
   mongoose.isObjectIdOrHexString(id) ? next() : res.status(400).json({ error: "invalid_id" })
@@ -21,16 +37,11 @@ router.param("id", (_req, res, next, id) =>
 // GET /api/admin/folders -> [{ id, name, fileCount }] เรียงตามชื่อ (fileCount ไม่นับไฟล์ในถังขยะ)
 router.get("/", async (req, res, next) => {
   try {
-    const createdBy = req.member.id;
-    const [folders, counts] = await Promise.all([
-      Folder.find({ createdBy }).collation({ locale: "th", numericOrdering: true }).sort({ name: 1 }).lean(),
-      Upload.aggregate([
-        { $match: { createdBy, deletedAt: null, folderId: { $ne: null } } },
-        { $group: { _id: "$folderId", n: { $sum: 1 } } },
-      ]),
-    ]);
-    const byId = new Map(counts.map((c) => [String(c._id), c.n]));
-    res.json(folders.map((f) => toFolder(f, byId.get(String(f._id)) ?? 0)));
+    const folders = await Folder.find({ createdBy: req.member.id })
+      .collation({ locale: "th", numericOrdering: true })
+      .sort({ name: 1 })
+      .lean();
+    res.json(await Promise.all(folders.map(async (f) => toFolder(f, await countFiles(req, f)))));
   } catch (e) {
     next(e);
   }
@@ -59,9 +70,31 @@ router.patch("/:id", async (req, res, next) => {
       { returnDocument: "after" }
     ).lean();
     if (!folder) return res.status(404).json({ error: "not_found" });
-    res.json(toFolder(folder, await countFiles(req, folder._id)));
+    res.json(toFolder(folder, await countFiles(req, folder)));
   } catch (e) {
     if (e.code === 11000) return res.status(409).json({ error: "name_taken" });
+    next(e);
+  }
+});
+
+// PUT /api/admin/folders/issues/:id { folderId: <id> | null }
+// จัดฉบับจาก Drive หรือไฟล์ของคนอื่นเข้าโฟลเดอร์ของตัวเอง (null = นำออก) :id = id ของฉบับ
+router.put("/issues/:id", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { folderId } = req.body ?? {};
+    const mine = { createdBy: req.member.id };
+    if (folderId !== null && !mongoose.isObjectIdOrHexString(folderId))
+      return res.status(400).json({ error: "invalid_folder" });
+    if (!(await Issue.exists({ _id: id }))) return res.status(404).json({ error: "not_found" });
+    // ใส่โฟลเดอร์ใหม่ก่อนเอาออกจากโฟลเดอร์เดิม: ถ้าล้มกลางทาง ไฟล์ยังอยู่ในโฟลเดอร์และย้ายซ้ำได้
+    if (folderId !== null) {
+      const added = await Folder.updateOne({ _id: folderId, ...mine }, { $addToSet: { issueIds: id } });
+      if (!added.matchedCount) return res.status(404).json({ error: "folder_not_found" });
+    }
+    await Folder.updateMany({ ...mine, _id: { $ne: folderId }, issueIds: id }, { $pull: { issueIds: id } });
+    res.json({ id, folderId });
+  } catch (e) {
     next(e);
   }
 });
