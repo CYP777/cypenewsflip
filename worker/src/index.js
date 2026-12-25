@@ -16,6 +16,7 @@ import { ObjectId } from "mongodb";
 
 import { getDB, closeDB, ensureIndexes } from "./db.js";
 import { downloadObject, putObject } from "./r2.js";
+import { encryptPage, newEncKey } from "./pageCrypto.js";
 import { notify } from "./telegram.js";
 import { parseThaiFileName, publishAtFor, todayInBangkok } from "./dates.js";
 
@@ -159,10 +160,11 @@ const webp = (src, width, quality = WEBP_QUALITY) =>
 
 // เอาไฟล์ต้นฉบับทุกไฟล์มาเรียงเป็นหน้าตามลำดับ (ไม่ต้องรวมเป็น PDF ก่อน ภาพจึงไม่ถูกบีบอัดซ้ำ)
 // แปลงเป็นภาพ อัปขึ้น R2 เป็นเวอร์ชันใหม่ แล้วบันทึกเอกสาร + audit log
+// pageOrder: ลำดับหน้าที่ Admin จัดเอง (เลขหน้าตามไฟล์ต้นฉบับ) ไม่มี = ตามไฟล์
 // issueId: id ของเอกสาร (ไม่มี = เอกสารใหม่) daily: หนังสือพิมพ์รายวันจาก Drive
 async function buildIssue(
   db,
-  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle, settingsOverride }
+  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle, settingsOverride, pageOrder }
 ) {
   const id = existing?._id ?? issueId ?? new ObjectId();
   const counts = [];
@@ -173,36 +175,41 @@ async function buildIssue(
   // แต่ละเวอร์ชันอยู่คนละโฟลเดอร์ ไฟล์เวอร์ชันเก่าไม่ถูกเขียนทับ (ใช้เป็นประวัติ)
   const version = (existing?.version || 0) + 1;
   const prefix = `issues/${id}/v${version}`;
+  const encKey = newEncKey();
   const pages = [];
   let cover;
 
+  const sourcePages = sources.flatMap((src, i) => Array.from({ length: counts[i] }, (_, p) => ({ src, p: p + 1 })));
+  const natural = sourcePages.map((_, i) => i + 1);
+  const validOrder = pageOrder?.length === pageCount && natural.every((no) => pageOrder.includes(no));
+  const order = validOrder ? pageOrder : natural;
+
   // แปลงทีละหน้าเพื่อประหยัดหน่วยความจำ (/tmp ของ Cloud Run อยู่ใน RAM)
-  let n = 0;
-  for (const [i, src] of sources.entries()) {
-    for (let p = 1; p <= counts[i]; p++) {
-      n++;
-      const png = await renderSourcePage(src, p, path.join(work, `p${n}`), n === 1 ? Math.max(DPI, COVER_DPI) : DPI);
+  for (const [i, sourceNo] of order.entries()) {
+    const n = i + 1;
+    const { src, p } = sourcePages[sourceNo - 1];
+    const png = await renderSourcePage(src, p, path.join(work, `p${n}`), n === 1 ? Math.max(DPI, COVER_DPI) : DPI);
 
-      const img = sharp(png);
-      const meta = await img.metadata();
-      const images = {
-        zoom: `${prefix}/pages/${n}-zoom.webp`,
-        read: `${prefix}/pages/${n}-read.webp`,
-        thumb: `${prefix}/pages/${n}-thumb.webp`,
-      };
-      await putObject(images.zoom, await webp(img, ZOOM_WIDTH), "image/webp");
-      await putObject(images.read, await webp(img, READ_WIDTH), "image/webp");
-      await putObject(images.thumb, await webp(img, THUMB_WIDTH), "image/webp");
+    const img = sharp(png);
+    const meta = await img.metadata();
+    const images = {
+      zoom: `${prefix}/pages/${n}-zoom.bin`,
+      read: `${prefix}/pages/${n}-read.bin`,
+      thumb: `${prefix}/pages/${n}-thumb.webp`,
+    };
+    // ภาพที่อ่านเนื้อหาได้เข้ารหัสไว้ ส่วนภาพย่อและปกแสดงด้วย <img> ตามปกติ
+    for (const [size, width] of [["zoom", ZOOM_WIDTH], ["read", READ_WIDTH]])
+      await putObject(images[size], encryptPage(encKey, images[size], await webp(img, width)), "application/octet-stream");
+    await putObject(images.thumb, await webp(img, THUMB_WIDTH), "image/webp");
 
-      if (n === 1) {
-        cover = { large: `${prefix}/cover-large.webp`, thumb: `${prefix}/cover-thumb.webp` };
-        await putObject(cover.large, await webp(img, COVER_LARGE_WIDTH, COVER_QUALITY), "image/webp");
-        await putObject(cover.thumb, await webp(img, COVER_THUMB_WIDTH), "image/webp");
-      }
-
-      pages.push({ pageNo: n, width: meta.width, height: meta.height, images });
-      await rm(png, { force: true });
+    if (n === 1) {
+      cover = { large: `${prefix}/cover-large.webp`, thumb: `${prefix}/cover-thumb.webp` };
+      await putObject(cover.large, await webp(img, COVER_LARGE_WIDTH, COVER_QUALITY), "image/webp");
+      await putObject(cover.thumb, await webp(img, COVER_THUMB_WIDTH), "image/webp");
     }
+
+    pages.push({ pageNo: n, sourceNo, width: meta.width, height: meta.height, images });
+    await rm(png, { force: true });
   }
 
   // เอกสารเดิมเก็บ code เดิมไว้ ลิงก์ที่แชร์ไปแล้วจึงไม่เสีย
@@ -230,11 +237,12 @@ async function buildIssue(
         sourceFile,
         version,
         storagePrefix: prefix,
+        encKey,
         lastError: null,
         updatedAt: now,
       },
       $setOnInsert: { createdAt: now, ...(daily ? {} : { daily: false }) },
-      $push: { files: { version, ...sourceFile, storagePrefix: prefix, processedAt: now } },
+      $push: { files: { version, ...sourceFile, storagePrefix: prefix, encKey, processedAt: now } },
     },
     { upsert: true }
   );
@@ -273,18 +281,26 @@ const EXISTING_FIELDS = {
   "sourceFile.md5": 1,
   "sourceFile.uploadId": 1,
   "sourceFile.modifiedTime": 1,
+  "sourceFile.driveFileId": 1,
+  "pages.pageNo": 1,
+  "pages.sourceNo": 1,
 };
 
 // ---------- จาก Google Drive ----------
 
 function processDriveFile(db, file, issueDate, existing) {
+  // ประมวลผลไฟล์เดิมซ้ำ: คงลำดับหน้าที่ Admin จัดไว้ (ไฟล์ถูกแก้หรือเปลี่ยนไฟล์ = เริ่มจากลำดับตามไฟล์ใหม่)
+  const sameFile =
+    existing?.sourceFile?.driveFileId === file.id &&
+    new Date(existing.sourceFile.modifiedTime).getTime() === new Date(file.modifiedTime).getTime();
   return withWorkDir(`ingest-${issueDate}`, async (work) => {
     const pdfPath = path.join(work, "source.pdf");
     await downloadFile(file.id, pdfPath);
     const result = await buildIssue(db, {
       issueDate,
       daily: true,
-      category: DAILY_CATEGORY,
+      category: existing?.category ?? DAILY_CATEGORY, // Admin อาจเปลี่ยนหมวดหมู่ไว้
+      pageOrder: sameFile ? existing.pages?.map((p) => p.sourceNo ?? p.pageNo) : undefined,
       existing,
       work,
       actor: SYSTEM_ACTOR,
@@ -313,7 +329,7 @@ async function claimUpload(db, id, { force = false } = {}) {
   return db
     .collection("uploads")
     .findOneAndUpdate(
-      { _id: id, ...claimable },
+      { _id: id, deletedAt: null, ...claimable }, // ไม่ทำไฟล์ที่อยู่ในถังขยะ (กู้คืนแล้วรอบถัดไปหยิบไปทำต่อ)
       { $set: { status: "processing", startedAt: new Date(), error: null } },
       { returnDocument: "after" }
     );
@@ -350,6 +366,7 @@ async function processUpload(db, upload) {
         publishAt: upload.publishAt,
         issueTitle: upload.issueTitle,
         settingsOverride: upload.settingsOverride,
+        pageOrder: upload.pageOrder,
         sourceFile: {
           uploadId: upload._id,
           name: label,

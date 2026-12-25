@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/breadcrumb"
 import { CameraIcon, HouseIcon, ImageUpIcon, Loader2, MailIcon, Save, SmartphoneIcon, Trash2Icon, UserIcon } from "lucide-react";
 import { deleteMyAvatar, getMe, updateMe, updateMyAvatar } from "@/api";
+import { ROLE_LABELS, fullNameOf, initialOf } from "@/lib/member";
 import bannerUrl from "@/assets/profile-banner.svg";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -30,7 +31,6 @@ const TWO_FA_OPTIONS = [
 
 const TWO_FA_STATUS_LABELS = { pending: "เร็ว ๆ นี้" };
 
-const ROLE_LABELS = { editor: "บรรณาธิการ", admin: "ผู้ดูแลระบบ" };
 const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const AVATAR_SIZE = 512;
@@ -52,8 +52,8 @@ async function toAvatar(file) {
 }
 
 function ProfilePreview({ profile, onAvatarSaved, disabled }) {
-  const fullName = `${profile.firstName} ${profile.lastName}`.trim();
-  const initial = (fullName || profile.userName).match(/[\p{L}\p{N}]/gu)?.find((c) => !/[เ-ไ]/.test(c));
+  const fullName = fullNameOf(profile);
+  const initial = initialOf(profile);
   const [avatarError, setAvatarError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
@@ -103,7 +103,7 @@ function ProfilePreview({ profile, onAvatarSaved, disabled }) {
           {profile.avatarUrl ? (
             <img src={profile.avatarUrl} alt="" className="size-full object-cover" />
           ) : (
-            initial?.toUpperCase() ?? <UserIcon className="size-10" aria-hidden="true" />
+            initial ?? <UserIcon className="size-10" aria-hidden="true" />
           )}
         </span>
         <span

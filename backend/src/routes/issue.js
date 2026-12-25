@@ -2,6 +2,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
+import { signPage } from '../pageCrypto.js';
 import { requireMember } from '../middleware/requireMember.js';
 import { rateLimitPerMember } from '../middleware/rateLimit.js';
 
@@ -18,7 +19,7 @@ const pageLimiter = rateLimitPerMember({
 });
 
 // ฉบับที่เผยแพร่แล้ว
-const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
+export const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
 const ISSUE_CODE = /^[a-z]+-\d+$/;
 // :id ใน /issues/:id
 //   YYYY-MM-DD = หนังสือพิมพ์รายวันของวันนั้น, <หมวด>-<เลขรัน> = เอกสารอื่น (code)
@@ -32,7 +33,7 @@ const issueKey = (id) =>
         ? { _id: id }
         : null;
 // ส่วนท้ายของ URL หลักของเอกสาร (เอกสารเก่าที่ยังไม่มี code ใช้ id)
-const issueSlug = (it) => (it.daily ? it.issueDate : (it.code ?? String(it._id)));
+export const issueSlug = (it) => (it.daily ? it.issueDate : (it.code ?? String(it._id)));
 const SLUG_FIELDS = { issueDate: 1, daily: 1, code: 1 };
 // token ของหน้า embed อ่านได้เฉพาะเอกสารที่เว็บแม่ระบุ (doc = slug หรือ id)
 const allowedFor = (member, issue) =>
@@ -40,7 +41,7 @@ const allowedFor = (member, issue) =>
 // รายการ/ค้นหาเอกสารเป็นของหน้าอ่านบนเว็บเรา ไม่เปิดให้ token ของหน้า embed
 const noEmbed = (req, res, next) => (req.member.doc ? res.status(403).json({ error: "forbidden" }) : next());
 const findIssue = (key) =>
-  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1, settingsOverride: 1 }).lean();
+  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1, encKey: 1, settingsOverride: 1 }).lean();
 
 const LIST_FIELDS = { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, cover: 1 };
 const NEWEST = { issueDate: -1, publishAt: -1 };
@@ -52,7 +53,6 @@ const toListItem = async (it) => ({
   category: it.category ?? null,
   pageCount: it.pageCount,
   coverThumbUrl: await signGet(it.cover.thumb, SIGNED_URL_TTL),
-  coverLargeUrl: await signGet(it.cover.large, SIGNED_URL_TTL),
 });
 
 // GET /api/issues?month=2026-11&category=...&limit=100
@@ -132,6 +132,8 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
       watermark: req.member.wm ?? "hidden",
       // ตำแหน่งแถบเครื่องมือ { mobile, desktop } จากแผงธีม (null = ค่าเริ่มต้น)
       toolbarPosition: issue.settingsOverride?.toolbarPosition ?? null,
+      // ค่าจากแผงออกแบบ (null = ค่าเริ่มต้น)
+      design: issue.settingsOverride?.design ?? null,
       pages,
     });
   }
@@ -140,7 +142,7 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
   }
 });
 
-// GET /api/issues/:id/pages/:pageNo?size=read|zoom
+// GET /api/issues/:id/pages/:pageNo?size=read|zoom&pk=<public key ของแท็บ>  -> { url, key } (ดู pageCrypto.js)
 // เซ็น URL ให้ทีละหน้า อายุสั้น และจำกัดจำนวนครั้งต่อสมาชิก
 router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
   try {
@@ -155,13 +157,10 @@ router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, ne
     const page = issue && allowedFor(req.member, issue) ? issue.pages.find((p) => p.pageNo === pageNo) : null;
     if (!page) return res.status(404).json({ error: "not_found" });
 
+    const image = await signPage(issue, page.images[size], req.query.pk, SIGNED_URL_TTL);
+    if (!image) return res.status(400).json({ error: "invalid_public_key" });
     res.set("Cache-Control", "no-store");
-    res.json({
-      pageNo,
-      size,
-      expiresIn: SIGNED_URL_TTL,
-      url: await signGet(page.images[size], SIGNED_URL_TTL),
-    });
+    res.json({ pageNo, size, expiresIn: SIGNED_URL_TTL, ...image });
   }
   catch (e) {
     next(e);

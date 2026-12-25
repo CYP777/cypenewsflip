@@ -4,7 +4,8 @@ const { Schema } = mongoose;
 const images = new Schema({ read: String, zoom: String, thumb: String }, { _id: false });
 
 const page = new Schema(
-  { pageNo: { type: Number, required: true }, width: Number, height: Number, images },
+  // sourceNo: ลำดับหน้าในไฟล์ต้นฉบับ (ไม่มี = เท่ากับ pageNo) ใช้อ้างถึงหน้าเดิมหลังจัดเรียงใหม่
+  { pageNo: { type: Number, required: true }, sourceNo: Number, width: Number, height: Number, images },
   { _id: false }
 );
 
@@ -33,16 +34,20 @@ const issueSchema = new Schema(
     pageCount: Number,
     version: { type: Number, default: 1 },
     storagePrefix: String,
+    // คีย์เข้ารหัสภาพหน้าของเวอร์ชันนี้ ห้ามส่งออกทาง API (ไม่มี = ฉบับเก่าที่ไม่ได้เข้ารหัส) ดู pageCrypto.js
+    encKey: String,
     cover: { large: String, thumb: String },
     pages: [page],
     sourceFile: new Schema(sourceFileFields, { _id: false }),
     files: [
       new Schema(
-        { ...sourceFileFields, version: Number, storagePrefix: String, processedAt: Date },
+        { ...sourceFileFields, version: Number, storagePrefix: String, encKey: String, processedAt: Date },
         { _id: false }
       ),
     ],
     settingsOverride: { type: Schema.Types.Mixed, default: undefined }, // ค่า Flipbook เฉพาะฉบับ
+    // เหมือน Upload.editor สำหรับฉบับจาก Drive ซึ่งไม่มีงานอัปโหลดให้เก็บ
+    editor: { type: Schema.Types.Mixed, default: undefined },
     lastError: { type: String, default: null },
   },
   { timestamps: true, collection: "issues" }

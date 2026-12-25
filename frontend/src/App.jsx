@@ -7,9 +7,11 @@ import Reader from "./pages/user/Reader.jsx";
 import Embed from "./pages/user/Embed.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import CreateFlip from "./pages/admin/flipbook/CreateFlip.jsx";
+import EditFlip from "./pages/admin/flipbook/EditFlip.jsx";
 import Home from "./pages/admin/dashboard/Home.jsx";
 import Folder from "./pages/admin/dashboard/Folder.jsx";
 import UserProfile from "./pages/admin/profile/Profile.jsx";
+import MemberManagement from "./pages/admin/memberManagement/MemberManagement.jsx";
 import "./App.css";
 
 // เว็บเดิมลิงก์เข้ามาได้ที่ / (ฉบับล่าสุด) หรือ /issues/YYYY-MM-DD (หนังสือพิมพ์รายวัน)
@@ -24,7 +26,9 @@ export default function App() {
           <Route path="folder" element={<Folder />} />
         </Route>
         <Route path="admin/profile" element={<UserProfile />} />
+        <Route path="admin/membermanagement" element={<MemberManagement />} />
         <Route path="admin/create" element={<CreateFlip />} />
+        <Route path="admin/edit/:name" element={<EditFlip />} />
         {/* หน้าสำหรับฝังผ่าน iframe ในเว็บอื่น: มีแต่ Flipbook ไม่มี Navbar */}
         <Route path="embed/:id" element={<Embed />} />
         <Route element={<AppLayout />}>

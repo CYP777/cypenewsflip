@@ -11,12 +11,16 @@ const uploadSchema = new Schema(
     category: { type: String, trim: true, maxlength: 100 },
     publishAt: { type: Date, required: true },
     settingsOverride: { type: Schema.Types.Mixed, default: undefined }, // worker คัดลอกไปที่ Issue.settingsOverride
+    // ค่าอื่นจากหน้าสร้าง/แก้ไข (คำอธิบาย คำหลัก การมองเห็น) เก็บไว้ให้แก้ต่อ หน้าอ่านยังไม่ใช้
+    editor: { type: Schema.Types.Mixed, default: undefined },
     files: [
       new Schema(
         { key: { type: String, required: true }, name: String, size: Number, type: { type: String } },
         { _id: false }
       ),
     ],
+    // ลำดับหน้าที่จัดเอง: sourceNo ของแต่ละหน้าตามลำดับใหม่ (ไม่มี = ตามไฟล์) worker ใช้ตอนประมวลผลใหม่
+    pageOrder: { type: [Number], default: undefined },
     status: {
       type: String,
       enum: ["queued", "processing", "done", "failed"],
@@ -29,6 +33,7 @@ const uploadSchema = new Schema(
     submittedAt: Date,
     startedAt: Date,
     finishedAt: Date,
+    folderId: { type: Schema.Types.ObjectId, ref: "Folder", default: null }, // null = อยู่นอกโฟลเดอร์
     deletedAt: { type: Date, default: null }, // ไม่ใช่ null = อยู่ในถังขยะ
   },
   { timestamps: true, collection: "uploads" }

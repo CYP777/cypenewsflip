@@ -1,26 +1,27 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router";
-import { ArrowDownToLine, Bolt, ChartPie, ChevronDown, EllipsisVertical, FileText, Icon, Pencil,
-  Share2, UnlockIcon, Upload } from "lucide-react";
-import { listRecentIssues, runIngest } from "@/api";
+import { Link, useNavigate } from "react-router";
+import { Bolt, ChartPie, ChevronDown, FileText, Pencil, Share2, Upload } from "lucide-react";
+import { listFolders, listRecentIssues } from "@/api";
 import { Button } from "@/components/ui/button";
 import { TabBar } from "@/components/admin/TabBar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
-import { Badge } from "@/components/reui/badge";
 import { ListPagination } from "@/components/admin/ListPagination";
+import { useFetch } from "@/hooks/use-fetch";
+import { formatDateTime } from "@/lib/date";
 import { issueLabel } from "@/lib/issue";
 import { GoogleDrive } from "@dev.icons/react";
+import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, ShareDialog } from "./FileActions";
+import PageOrderDialog from "./PageOrderDialog";
+import { useFileActions } from "./useFileActions";
+import { useIngest } from "./useIngest";
 
 const PAGE_SIZE = 5;
 
-const formatDateTime = (iso) =>
-  new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-
 const SUB_TABS = [
-  { id: "recent", label: "เปิดล่าสุด" },
+  { id: "recent", label: "แก้ไขล่าสุด" },
   { id: "pipeline", label: "ดึงจาก Google Drive" },
   { id: "upload", label: "อัปโหลดจากคุณ" },
 ];
@@ -35,28 +36,15 @@ export default function Home() {
   const [subTab, setSubTab] = useState(SUB_TABS[0].id);
   const { source, empty } = PANELS[subTab];
   const navigate = useNavigate();
-  const [ingest, setIngest] = useState(null); // { busy } | { title, message, error }
   const [refreshKey, setRefreshKey] = useState(0);
+  const refresh = () => setRefreshKey((k) => k + 1);
+  const { ingest, start } = useIngest(refresh);
+  const { data: folders } = useFetch("folders", listFolders);
 
   // สั่ง worker ดึงไฟล์จาก Google Drive ทันที แล้วสลับไปแท็บไฟล์จาก Drive
-  const openPipeline = async () => {
-    setIngest({ busy: true });
-    try {
-      const { triggered } = await runIngest();
-      setIngest(
-        triggered
-          ? { title: "เริ่มดึงไฟล์จาก Google Drive แล้ว", message: "ไฟล์ใหม่จะขึ้นในรายการเมื่อแปลงเสร็จ" }
-          : { title: "สั่งดึงไฟล์ไม่สำเร็จ", message: "ยังไม่ได้ตั้งค่า worker (ตอน dev ให้รัน npm run ingest ใน worker)", error: true }
-      );
-      setSubTab("pipeline");
-      setRefreshKey((k) => k + 1);
-    } catch (e) {
-      setIngest({
-        title: "สั่งดึงไฟล์ไม่สำเร็จ",
-        message: e.message === "ingest_in_progress" ? "กำลังดึงไฟล์อยู่ รอรอบนี้เสร็จก่อน" : e.message,
-        error: true,
-      });
-    }
+  const openPipeline = () => {
+    setSubTab("pipeline");
+    start();
   };
   const openPicker = () => navigate("/admin/create");
 
@@ -85,25 +73,32 @@ export default function Home() {
         </DropdownMenu>
       </div>
       {ingest?.title && (
-        <Alert variant={ingest.error ? "destructive" : undefined} className="mx-auto mb-2 w-full max-w-7xl">
+        <Alert role="status" variant={ingest.error ? "destructive" : undefined} className="mx-auto mb-2 w-full max-w-7xl">
           <AlertTitle>{ingest.title}</AlertTitle>
           <AlertDescription>{ingest.message}</AlertDescription>
         </Alert>
       )}
       <TabBar tabs={SUB_TABS} activeId={subTab} onChange={setSubTab} />
       <section id={`panel-${subTab}`} role="tabpanel" aria-labelledby={`tab-${subTab}`}>
-        <RecentList key={`${subTab}-${refreshKey}`} source={source} emptyMessage={empty} />
+        <RecentList key={subTab} source={source} emptyMessage={empty} folders={folders} refreshKey={refreshKey} onChanged={refresh} />
       </section>
     </>
   );
 }
 
 // รายการฉบับที่แก้ไขล่าสุด source: "drive" = ดึงมาจาก Google Drive, "upload" = อัปโหลดจากหน้า Admin, ไม่ส่ง = ทั้งหมด
-function RecentList({ source, emptyMessage }) {
+function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const { busy, error: actionError, move, restrict, download, downloadCover, downloadingId } = useFileActions(onChanged);
+  const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "delete", file }
+  const closeDialog = () => setDialog(null);
+  const closeAndRefresh = () => {
+    setDialog(null);
+    onChanged();
+  };
 
   useEffect(() => {
     let ignore = false; // กันผลของหน้าเก่ามาทับเมื่อกดเปลี่ยนหน้าเร็ว ๆ
@@ -121,12 +116,17 @@ function RecentList({ source, emptyMessage }) {
     return () => {
       ignore = true;
     };
-  }, [page, source]);
+  }, [page, source, refreshKey]);
 
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
   return (
     <div className="mx-auto w-full max-w-7xl">
+      {actionError && (
+        <Alert variant="destructive" className="mb-2">
+          <AlertTitle>{actionError}</AlertTitle>
+        </Alert>
+      )}
       {error ? (
         <Alert variant="destructive">
           <AlertTitle>โหลดรายการไฟล์ไม่สำเร็จ</AlertTitle>
@@ -152,47 +152,82 @@ function RecentList({ source, emptyMessage }) {
         <p className="flex justify-center text-brand/60">{emptyMessage}</p>
       ) : (
         <div aria-busy={loading} className={`flex flex-col gap-2 ${loading ? "opacity-60" : ""}`}>
-          {data.items.map((u) => (
-            <Card key={u.id} className="flex-row items-center gap-4 px-4 has-[>img:first-child]:pt-(--card-spacing) *:[img:first-child]:rounded-sm">
-              {u.coverThumbUrl ? (
-                <img
-                  src={u.coverThumbUrl}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  className="h-22.5 w-17.5 shrink-0 rounded-sm border bg-white object-cover object-center"
-                />
-              ) : (
-                <div className="flex h-22.5 w-17.5 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-                  <FileText />
-                </div>
-              )}
-              <CardHeader className="min-w-0 flex-1 px-0">
-                <CardTitle className="truncate">{issueLabel(u)}</CardTitle>
-                <CardDescription>เปิดล่าสุดเมื่อ {formatDateTime(u.updatedAt)}</CardDescription>
-                <Badge className="bg-brand/30 text-brand">
-                  <UnlockIcon />
-                  การเข้าถึงแบบเปิด
-                </Badge>
-                {u.lastError && (
-                  <CardDescription className="text-destructive">{u.lastError}</CardDescription>
+          {data.items.map((u) => {
+            const editable = u.upload ?? (u.fromDrive ? u : null);
+            const own = u.upload?.own ? u.upload : null; // ดาวน์โหลดและลบได้เฉพาะไฟล์ของตัวเอง
+            return (
+              <Card key={u.id} className="relative flex-row items-center gap-4 px-4 transition-colors hover:bg-brand/5 has-[>img:first-child]:pt-(--card-spacing) *:[img:first-child]:rounded-sm">
+                {u.coverThumbUrl ? (
+                  <img
+                    src={u.coverThumbUrl}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="h-22.5 w-17.5 shrink-0 rounded-sm border bg-white object-cover object-center"
+                  />
+                ) : (
+                  <div className="flex h-22.5 w-17.5 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                    <FileText />
+                  </div>
                 )}
-              </CardHeader>
-              <CardContent className="flex items-center">
-                <CardAction className="flex items-center">
-                  <Button variant="ghost"><Bolt />ปรับแต่ง</Button>
-                  <Button variant="ghost"><Pencil />แก้ไขหน้า</Button>
-                  <Button variant="ghost"><ArrowDownToLine />ดาวน์โหลด</Button>
-                  <Button variant="ghost"><Share2 />แชร์</Button>
-                  <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
-                  <Button variant="ghost"><EllipsisVertical /></Button>
-                </CardAction>
-              </CardContent>
-            </Card>
-          ))}
+                <CardHeader className="min-w-0 flex-1 px-0">
+                  <CardTitle className="truncate">
+                    {editable ? (
+                      <CardLink upload={editable} />
+                    ) : u.slug ? (
+                      <Link to={`/issues/${encodeURIComponent(u.slug)}`} className="outline-none hover:underline focus-visible:underline">
+                        {issueLabel(u)}
+                      </Link>
+                    ) : (
+                      issueLabel(u)
+                    )}
+                  </CardTitle>
+                  <CardDescription>แก้ไขล่าสุดเมื่อ {formatDateTime(u.updatedAt)}</CardDescription>
+                  <AccessBadge status={u.status} />
+                  {u.lastError && (
+                    <CardDescription className="text-destructive">{u.lastError}</CardDescription>
+                  )}
+                </CardHeader>
+                <CardContent className="flex items-center">
+                  <CardAction className="relative z-10 flex items-center">
+                    {editable && (
+                      <>
+                        <Button variant="ghost" nativeButton={false} render={<EditLink upload={editable} />}><Bolt />ปรับแต่ง</Button>
+                        <Button
+                          variant="ghost"
+                          aria-haspopup="dialog"
+                          disabled={!editable.pageCount}
+                          onClick={() => setDialog({ type: "order", file: editable })}
+                        >
+                          <Pencil />แก้ไขหน้า
+                        </Button>
+                      </>
+                    )}
+                    {own && <DownloadButton upload={own} downloadingId={downloadingId} onDownload={download} />}
+                    <Button variant="ghost" aria-haspopup="dialog" onClick={() => setDialog({ type: "share", file: u })}>
+                      <Share2 />แชร์
+                    </Button>
+                    <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
+                    <FileMenu
+                      upload={{ ...(editable ?? { ...u, own: false }), issueId: u.id, issueStatus: u.status, folderId: u.folderId }}
+                      folders={folders ?? []}
+                      disabled={busy}
+                      onMove={move}
+                      onRestrict={restrict}
+                      onDownloadCover={downloadCover}
+                      onDelete={(file) => setDialog({ type: "delete", file })}
+                    />
+                  </CardAction>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
 
       <ListPagination className="mt-2" page={page} totalPages={totalPages} onChange={setPage} disabled={loading} />
+      {dialog?.type === "order" && <PageOrderDialog upload={dialog.file} onClose={closeDialog} onSaved={closeAndRefresh} />}
+      {dialog?.type === "share" && <ShareDialog issue={dialog.file} onClose={closeDialog} />}
+      {dialog?.type === "delete" && <DeleteFileDialog upload={dialog.file} onClose={closeDialog} onDeleted={closeAndRefresh} />}
     </div>
   );
 }

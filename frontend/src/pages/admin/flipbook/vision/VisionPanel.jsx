@@ -1,11 +1,6 @@
 import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-
-const visibilityradioChoice = [
-  { id: "open", label: "การเข้าถึงแบบเปิด", description: "ทุกคนสามารถเข้าถึงได้" },
-  { id: "restrict_password", label: "การเข้าถึงแบบเข้ารหัส", description: "ทุกคนต้องกรอกรหัสผ่านเพื่อเข้าถึงเนื้อหา" },
-  { id: "verify_email", label: "การยืนยันอีเมล", description: "ทุกคนต้องยืนยันอีเมลก่อนเพื่อเข้าถึงเนื้อหา" }
-]
+import { ACCESS_OPTIONS } from "@/lib/access";
 
 const permissionradioChoice = [
   { id: "approve_permission", label: "อนุญาตเครื่องมือค้นหา" },
@@ -24,7 +19,7 @@ export default function VisionPanel({ value, onChange, disabled }) {
           disabled={disabled}
           className="w-fit"
         >
-          {visibilityradioChoice.map(({ id, label, description }) => (
+          {ACCESS_OPTIONS.map(({ id, label, description }) => (
             <Field orientation="horizontal" key={id}>
               <RadioGroupItem value={id} id={`vision-${id}`} />
               <FieldContent>

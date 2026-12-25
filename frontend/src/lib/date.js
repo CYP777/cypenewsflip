@@ -26,3 +26,6 @@ export const addMonths = (isoMonth, delta) => {
   d.setMonth(d.getMonth() + delta);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
+
+export const formatDateTime = (iso) =>
+  new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
