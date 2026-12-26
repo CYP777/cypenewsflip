@@ -10,6 +10,7 @@ import { accessOf, hashPassword, readPassword, validPassword } from "../issuePas
 import { copyObject, getObjectStream, objectSize, putObject, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
+import categoriesRouter from "./categories.js";
 import foldersRouter, { placedFilter } from "./folders.js";
 import { issueSlug, visible } from "./issue.js";
 import membersRouter from "./members.js";
@@ -130,6 +131,7 @@ router.use((req, res, next) => {
 
 router.use("/members", membersRouter);
 router.use("/folders", foldersRouter);
+router.use("/categories", categoriesRouter);
 
 const audit = (req, action, issueId, before, after) =>
   AuditLog.create({

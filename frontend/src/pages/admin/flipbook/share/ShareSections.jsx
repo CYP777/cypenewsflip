@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Field, FieldLabel } from "@/components/ui/field";
 import {
@@ -9,6 +8,7 @@ import {
 } from "@/components/ui/input-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Facebook, X } from "@thesvg/react";
+import { useCopy } from "@/hooks/use-copy";
 import { cn } from "@/lib/utils";
 
 const PENDING = "ลิงก์จะพร้อมใช้หลังเผยแพร่";
@@ -30,24 +30,6 @@ const PLATFORMS = [
       `https://x.com/intent/post?url=${encodeURIComponent(link)}`,
   },
 ];
-
-function useCopy() {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(t);
-  }, [copied]);
-  const copy = async (text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
-  return [copied, copy];
-}
 
 export function CopyButton({ text, label }) {
   const [copied, copy] = useCopy();

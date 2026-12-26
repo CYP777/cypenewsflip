@@ -10,4 +10,5 @@ export { default as Setting } from "./Setting.js";
 export { default as ReadingProgress } from "./ReadingProgress.js";
 export { default as Upload } from "./Upload.js";
 export { default as Folder } from "./Folder.js";
+export { default as Category } from "./Category.js";
 

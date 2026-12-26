@@ -128,6 +128,10 @@ export const deleteFolder = (id) => request(`/api/admin/folders/${id}`, { method
 // item.slug = null ถ้าผู้อ่านยังเปิดไม่ได้, item.upload = null ถ้ามาจาก Drive, item.upload.own = เป็นไฟล์ของผู้ใช้คนนี้
 export const listRecentIssues = (page = 1, limit = 10, { source } = {}) =>
   get(`/api/admin/recent?${new URLSearchParams({ page, limit, ...(source && { source }) })}`);
+// หมวดหมู่ที่เลือกได้ใน Flipbook (ทุกคนใช้ร่วมกัน) -> [{ id, name, code, builtIn, inUse }]
+export const listFlipbookCategories = () => get("/api/admin/categories");
+export const createCategory = (category) => request("/api/admin/categories", { method: "POST", body: category });
+export const deleteCategory = (id) => request(`/api/admin/categories/${id}`, { method: "DELETE", body: {} });
 // สมาชิกทีละหน้า (เฉพาะ admin) filters: { status, role, q } -> { items, total, counts, page, limit }
 export const listMembers = (page = 1, limit = 10, filters = {}) =>
   get(`/api/admin/members?${new URLSearchParams({ page, limit, ...filters })}`);

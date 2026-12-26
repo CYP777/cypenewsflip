@@ -11,6 +11,7 @@ import EditFlip from "./pages/admin/flipbook/EditFlip.jsx";
 import Home from "./pages/admin/dashboard/Home.jsx";
 import Folder from "./pages/admin/dashboard/Folder.jsx";
 import UserProfile from "./pages/admin/profile/Profile.jsx";
+import Categories from "./pages/admin/categories/Categories.jsx";
 import MemberManagement from "./pages/admin/memberManagement/MemberManagement.jsx";
 import "./App.css";
 
@@ -27,6 +28,7 @@ export default function App() {
         </Route>
         <Route path="admin/profile" element={<UserProfile />} />
         <Route path="admin/membermanagement" element={<MemberManagement />} />
+        <Route path="admin/categories" element={<Categories />} />
         <Route path="admin/create" element={<CreateFlip />} />
         <Route path="admin/edit/:name" element={<EditFlip />} />
         {/* หน้าสำหรับฝังผ่าน iframe ในเว็บอื่น: มีแต่ Flipbook ไม่มี Navbar */}

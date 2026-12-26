@@ -157,6 +157,7 @@ Admin/ฝ่ายผลิต: login ผ่าน OAuth องค์กร ท�
 | `sessions` | session ต่ออุปกรณ์ | ลบเองเมื่อหมดอายุ (TTL) |
 | `packages` / `orders` / `subscriptions` | ไม่ใช้แล้ว (สมาชิกอยู่ที่เว็บแม่) | model ยังอยู่ในโค้ด |
 | `issues` | ฉบับ + หน้า (ซ้อนอยู่ข้างใน) + ประวัติไฟล์ | worker เป็นคนเขียน, คีย์ด้วย `_id`; `issueDate` = `YYYY-MM-DD` ใช้เรียง/แบ่งเดือน; `daily: true` = หนังสือพิมพ์รายวันจาก Drive (unique ต่อวัน); `code` = URL ของเอกสารอื่น เช่น `magazine-0001` (unique) |
+| `categories` | หมวดหมู่ที่เพิ่มเองจาก `/admin/categories` | `name` และ `code` unique · `code` เป็นส่วนหน้าของ URL เอกสาร · หมวดหมู่ของระบบ 3 หมวดอยู่ในโค้ด |
 | `counters` | เลขรันของ `code` แยกตามหมวด | worker เพิ่มแบบ atomic |
 | `jobs` | ผลการรัน worker | ใช้ `failures` (Mongoose สงวนชื่อ `errors`) |
 | `auditLogs` | ประวัติการแก้ไขทุกอย่าง | `targetType` + `targetId` |
