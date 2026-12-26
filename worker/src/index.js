@@ -41,16 +41,12 @@ const SYSTEM_ACTOR = { type: "system", id: "ingest-job" };
 // หมวดหมู่ของหนังสือพิมพ์รายวันที่ดึงจาก Google Drive
 const DAILY_CATEGORY = "หนังสือพิมพ์รายวัน";
 // URL ของเอกสารที่ไม่ใช่หนังสือพิมพ์รายวัน: /issues/<หมวด>-<เลขรัน> เช่น magazine-0001
-// (หนังสือพิมพ์รายวันใช้ /issues/YYYY-MM-DD) หมวดใหม่ต้องเพิ่มที่นี่ ไม่อย่างนั้นได้ doc-xxxx
-const CATEGORY_CODES = {
-  [DAILY_CATEGORY]: "newspaper",
-  "นิตยสาร": "magazine",
-  "ฉบับพิเศษ": "special",
-};
-
+// (หนังสือพิมพ์รายวันใช้ /issues/YYYY-MM-DD) รหัสของหมวดมาจาก collection categories (เพิ่มที่ /admin/categories)
+// ไม่มีหมวดหมู่หรือไม่พบรหัส = doc-xxxx
 // เลขรันต่อหมวด เพิ่มแบบ atomic (เลขที่ใช้ไปแล้วไม่นำกลับมาใช้ แม้งานจะล้มเหลว)
 async function nextIssueCode(db, category) {
-  const prefix = CATEGORY_CODES[category] ?? "doc";
+  const found = category ? await db.collection("categories").findOne({ name: category }) : null;
+  const prefix = found?.code ?? "doc";
   const counter = await db
     .collection("counters")
     .findOneAndUpdate({ _id: `issueCode:${prefix}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" });
@@ -164,7 +160,7 @@ const webp = (src, width, quality = WEBP_QUALITY) =>
 // issueId: id ของเอกสาร (ไม่มี = เอกสารใหม่) daily: หนังสือพิมพ์รายวันจาก Drive
 async function buildIssue(
   db,
-  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle, settingsOverride, pageOrder }
+  { issueId, issueDate, daily = false, category, sources, existing, sourceFile, work, actor, publishAt, issueTitle, settingsOverride, passwordHash, pageOrder }
 ) {
   const id = existing?._id ?? issueId ?? new ObjectId();
   const counts = [];
@@ -231,6 +227,8 @@ async function buildIssue(
         ...(issueTitle ? { issueTitle } : {}),
         // ค่า Flipbook จากหน้าสร้าง (ไม่ส่งมา เช่นฉบับจาก Drive = คงค่าเดิม)
         ...(settingsOverride ? { settingsOverride } : {}),
+        // รหัสผ่านสำหรับอ่าน ต้องเขียนพร้อมฉบับ ไม่ให้มีช่วงที่เปิดอ่านได้โดยไม่ใส่รหัส (ฉบับจาก Drive = คงค่าเดิม)
+        ...(passwordHash !== undefined ? { passwordHash } : {}),
         pageCount,
         pages,
         cover,
@@ -366,6 +364,7 @@ async function processUpload(db, upload) {
         publishAt: upload.publishAt,
         issueTitle: upload.issueTitle,
         settingsOverride: upload.settingsOverride,
+        passwordHash: upload.passwordHash,
         pageOrder: upload.pageOrder,
         sourceFile: {
           uploadId: upload._id,

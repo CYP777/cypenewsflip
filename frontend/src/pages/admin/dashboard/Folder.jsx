@@ -53,9 +53,7 @@ const PUBLISH_OPTIONS = [
 
 const ACCESS_FILTERS = [
   { id: "", label: "ทั้งหมด" },
-  ...ACCESS_OPTIONS.map(({ id, label }) =>
-    id === "open" ? { id, label } : { id, label: `${label} (ยังไม่เปิดใช้งาน)`, disabled: true }
-  ),
+  ...ACCESS_OPTIONS.map(({ id, label, status }) => ({ id, label, disabled: status === "pending" })),
 ];
 
 const CREATED_OPTIONS = [
@@ -484,8 +482,8 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
     let ignore = false; // กันผลของหน้าเก่ามาทับเมื่อกดเปลี่ยนหน้าเร็ว ๆ
     setLoading(true);
     setError(null);
-    const { publish, created } = filters; // access ไม่ต้องส่ง: ทุกฉบับเป็นแบบเปิด
-    listUploads(page, PAGE_SIZE, { trash, folder, sort, publish, createdFrom: createdFromOf(created), q: query })
+    const { publish, access, created } = filters;
+    listUploads(page, PAGE_SIZE, { trash, folder, sort, publish, access, createdFrom: createdFromOf(created), q: query })
       .then((res) => {
         if (ignore) return;
         const last = Math.max(1, Math.ceil(res.total / PAGE_SIZE));
@@ -587,7 +585,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
               <CardHeader className="min-w-0 flex-1 px-0">
                 <CardTitle className="truncate">{trash ? issueLabel(u) : <CardLink upload={u} />}</CardTitle>
                 <CardDescription>สร้างเมื่อ {formatDateTime(u.createdAt)}</CardDescription>
-                <AccessBadge status={u.issueStatus} />
+                <AccessBadge status={u.issueStatus} access={u.access} />
                 {u.status === "failed" && u.error && (
                   <CardDescription className="text-destructive">{u.error}</CardDescription>
                 )}

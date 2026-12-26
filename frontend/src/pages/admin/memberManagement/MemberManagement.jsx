@@ -1,19 +1,11 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
-import { Check, EllipsisVertical, HouseIcon, Minus, SearchIcon, UserCheck, UserIcon, UserX } from "lucide-react";
+import { Check, EllipsisVertical, Minus, SearchIcon, UserCheck, UserIcon, UserX } from "lucide-react";
 import { listMembers, updateMember } from "@/api";
+import SettingsLayout from "@/components/layouts/SettingsLayout";
 import { ListPagination } from "@/components/admin/ListPagination";
 import { TabBar } from "@/components/admin/TabBar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -58,43 +50,17 @@ export default function MemberManagement() {
   const [tab, setTab] = useState(ACTION_TABS[0].id);
 
   return (
-    <div className="isolate mx-auto flex min-h-dvh max-w-7xl flex-col gap-6 p-4">
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        <div className="absolute -top-32 left-0 h-80 w-160 rounded-full bg-[radial-gradient(ellipse,rgba(52,211,153,0.4)_0%,rgba(52,211,153,0.2)_40%,transparent_75%)] blur-[60px]" />
-        <div className="absolute -bottom-40 left-1/2 h-175 w-275 -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse,rgba(52,211,153,0.28)_0%,rgba(52,211,153,0.15)_40%,transparent_75%)] blur-[90px]" />
+    <SettingsLayout
+      title="จัดการสมาชิก"
+      description="สมาชิกใหม่จะขึ้นในรายการเมื่อเข้าสู่ระบบด้วยบัญชีองค์กรครั้งแรก และใช้งานได้หลังจากกำหนดบทบาทให้"
+    >
+      <TabBar tabs={ACTION_TABS} activeId={tab} onChange={setTab} className="px-2 text-sm sm:px-3 sm:text-base" />
+      <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "user_roles" && <MemberList key="all" />}
+        {tab === "user_permissions" && <PermissionTable />}
+        {tab === "suspended_members" && <MemberList key="suspended" suspendedOnly />}
       </div>
-
-      <Breadcrumb className="glass w-fit rounded-full px-4 py-2">
-        <BreadcrumbList className="gap-1.5 sm:gap-1.5">
-          <BreadcrumbItem>
-            <BreadcrumbLink render={<Link to="/admin" />} className="flex items-center gap-1.5">
-              <HouseIcon className="size-4" aria-hidden="true" />
-              หน้าแรก
-            </BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbPage className="font-semibold">จัดการสมาชิก</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-
-      <main className="flex flex-col gap-6 p-4">
-        <header>
-          <h1 className="text-2xl font-medium text-brand">จัดการสมาชิก</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            สมาชิกใหม่จะขึ้นในรายการเมื่อเข้าสู่ระบบด้วยบัญชีองค์กรครั้งแรก และใช้งานได้หลังจากกำหนดบทบาทให้
-          </p>
-        </header>
-
-        <TabBar tabs={ACTION_TABS} activeId={tab} onChange={setTab} className="px-2 text-sm sm:px-3 sm:text-base" />
-        <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
-          {tab === "user_roles" && <MemberList key="all" />}
-          {tab === "user_permissions" && <PermissionTable />}
-          {tab === "suspended_members" && <MemberList key="suspended" suspendedOnly />}
-        </div>
-      </main>
-    </div>
+    </SettingsLayout>
   );
 }
 

@@ -48,6 +48,7 @@ const issueSchema = new Schema(
     settingsOverride: { type: Schema.Types.Mixed, default: undefined }, // ค่า Flipbook เฉพาะฉบับ
     // เหมือน Upload.editor สำหรับฉบับจาก Drive ซึ่งไม่มีงานอัปโหลดให้เก็บ
     editor: { type: Schema.Types.Mixed, default: undefined },
+    passwordHash: { type: String, default: null }, // รหัสผ่านสำหรับอ่าน (null = สาธารณะ) ห้ามส่งออกทาง API ดู issuePassword.js
     lastError: { type: String, default: null },
   },
   { timestamps: true, collection: "issues" }

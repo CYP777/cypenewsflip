@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { BrandMark } from "@/components/admin/BrandMark";
 import { TabBar } from "@/components/admin/TabBar";
-import { ChevronDown, LogOut, UserPen, Users } from "lucide-react";
+import { ChevronDown, LogOut, Tags, UserPen, Users } from "lucide-react";
 import { getMe, logout } from "@/api";
 import {
   DropdownMenu,
@@ -20,6 +20,7 @@ const TABS = [
 const ADMIN_SETTINGS = [
   { id: "profile", label: "แก้ไขโปรไฟล์", path: "/admin/profile", icon: UserPen },
   { id: "memberManagement", label: "จัดการสมาชิก", path: "/admin/membermanagement", icon: Users },
+  { id: "categories", label: "จัดการหมวดหมู่", path: "/admin/categories", icon: Tags },
 ];
 
 export default function AdminLayout() {

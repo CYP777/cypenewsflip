@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
 import { signPage } from '../pageCrypto.js';
+import { createGrant, hasAccess, PASSWORD_MAX, verifyPassword } from '../issuePassword.js';
 import { requireMember } from '../middleware/requireMember.js';
 import { rateLimitPerMember } from '../middleware/rateLimit.js';
 
@@ -17,6 +18,8 @@ const pageLimiter = rateLimitPerMember({
   limit: Number(process.env.PAGE_RATE_LIMIT || 120),
   windowMs: 60_000,
 });
+// กันเดารหัสผ่านของเอกสาร
+const unlockLimiter = rateLimitPerMember({ limit: 10, windowMs: 5 * 60_000 });
 
 // ฉบับที่เผยแพร่แล้ว
 export const visible = () => ({ status: "ready", publishAt: { $lte: new Date() } });
@@ -41,7 +44,9 @@ const allowedFor = (member, issue) =>
 // รายการ/ค้นหาเอกสารเป็นของหน้าอ่านบนเว็บเรา ไม่เปิดให้ token ของหน้า embed
 const noEmbed = (req, res, next) => (req.member.doc ? res.status(403).json({ error: "forbidden" }) : next());
 const findIssue = (key) =>
-  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1, encKey: 1, settingsOverride: 1 }).lean();
+  Issue.findOne({ ...key, ...visible() }, { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, pages: 1, encKey: 1, settingsOverride: 1, passwordHash: 1 }).lean();
+// ใบผ่านของเอกสารที่มีรหัสผ่าน ได้จาก POST /:id/unlock
+const unlocked = (req, issue) => hasAccess(issue, req.member.id, req.get("x-issue-grant"));
 
 const LIST_FIELDS = { ...SLUG_FIELDS, issueTitle: 1, category: 1, pageCount: 1, cover: 1 };
 const NEWEST = { issueDate: -1, publishAt: -1 };
@@ -110,6 +115,7 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
 
     const issue = await findIssue(key);
     if (!issue || !allowedFor(req.member, issue)) return res.status(404).json({ error: "not_found" });
+    if (!unlocked(req, issue)) return res.status(403).json({ error: "password_required" });
 
     const pages = await Promise.all(
       issue.pages.map(async (page) => ({
@@ -142,6 +148,31 @@ router.get("/:id/pages", requireMember, async (req, res, next) => {
   }
 });
 
+// POST /api/issues/:id/unlock { password } -> { id, slug, grant }
+// ส่ง grant กลับมาใน header X-Issue-Grant ตอนขอหน้าของเอกสารนี้
+router.post("/:id/unlock", requireMember, unlockLimiter, async (req, res, next) => {
+  try {
+    const key = issueKey(req.params.id);
+    const issue = key && (await findIssue(key));
+    if (!issue || !allowedFor(req.member, issue)) return res.status(404).json({ error: "not_found" });
+
+    const password = req.body?.password;
+    const valid = typeof password === "string" && password.length <= PASSWORD_MAX;
+    if (issue.passwordHash && !(valid && (await verifyPassword(password, issue.passwordHash))))
+      return res.status(403).json({ error: "wrong_password" });
+
+    res.set("Cache-Control", "no-store");
+    res.json({
+      id: issue._id,
+      slug: issueSlug(issue),
+      grant: issue.passwordHash ? createGrant(issue, req.member.id) : null,
+    });
+  }
+  catch (e) {
+    next(e);
+  }
+});
+
 // GET /api/issues/:id/pages/:pageNo?size=read|zoom&pk=<public key ของแท็บ>  -> { url, key } (ดู pageCrypto.js)
 // เซ็น URL ให้ทีละหน้า อายุสั้น และจำกัดจำนวนครั้งต่อสมาชิก
 router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, next) => {
@@ -156,6 +187,7 @@ router.get("/:id/pages/:pageNo", requireMember, pageLimiter, async (req, res, ne
     const issue = await findIssue(key);
     const page = issue && allowedFor(req.member, issue) ? issue.pages.find((p) => p.pageNo === pageNo) : null;
     if (!page) return res.status(404).json({ error: "not_found" });
+    if (!unlocked(req, issue)) return res.status(403).json({ error: "password_required" });
 
     const image = await signPage(issue, page.images[size], req.query.pk, SIGNED_URL_TTL);
     if (!image) return res.status(400).json({ error: "invalid_public_key" });
