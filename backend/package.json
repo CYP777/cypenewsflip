@@ -9,6 +9,7 @@
     "r2:cors": "node --env-file=.env scripts/r2-cors.js",
     "test:page-crypto": "node src/tests/pageCrypto.test.js",
     "test:issue-password": "node src/tests/issuePassword.test.js",
+    "seed:categories": "node --env-file=.env scripts/seed-categories.js",
     "migrate:document-ids": "node --env-file=.env scripts/migrate-document-ids.js"
   },
   "keywords": [],

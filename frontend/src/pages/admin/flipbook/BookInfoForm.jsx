@@ -61,13 +61,13 @@ export default function BookInfoForm({ form, set, setField, disabled, titleRequi
             className={fieldClass}
           />
         </Field>
-        <Field label="หมวดหมู่" htmlFor="category" hint={error ? "โหลดหมวดหมู่ไม่สำเร็จ เปิดเมนูนี้ใหม่เพื่อลองอีกครั้ง" : undefined}>
+        <Field label="หมวดหมู่" htmlFor="category" hint={error ? "โหลดหมวดหมู่ไม่สำเร็จ เปิดเมนูนี้ใหม่เพื่อลองอีกครั้ง" : data?.length === 0 ? "ยังไม่มีหมวดหมู่ เพิ่มได้ที่เมนูผู้ใช้ > จัดการหมวดหมู่" : undefined}>
           <Select
             // value null = ยังไม่เลือก (แสดงเป็นข้อความ placeholder)
             items={[{ label: "เลือกหมวดหมู่", value: null }, ...categories.map((c) => ({ label: c, value: c }))]}
             value={form.category || null}
             onValueChange={(v) => setField("category", v ?? "")}
-            disabled={disabled || !data}
+            disabled={disabled || categories.length === 0}
           >
             <SelectTrigger id="category" className={cn("w-full", fieldClass)}>
               <SelectValue />

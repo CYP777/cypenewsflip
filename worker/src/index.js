@@ -41,18 +41,12 @@ const SYSTEM_ACTOR = { type: "system", id: "ingest-job" };
 // หมวดหมู่ของหนังสือพิมพ์รายวันที่ดึงจาก Google Drive
 const DAILY_CATEGORY = "หนังสือพิมพ์รายวัน";
 // URL ของเอกสารที่ไม่ใช่หนังสือพิมพ์รายวัน: /issues/<หมวด>-<เลขรัน> เช่น magazine-0001
-// (หนังสือพิมพ์รายวันใช้ /issues/YYYY-MM-DD) หมวดหมู่ที่เพิ่มเองในหน้าตั้งค่าอ่านรหัสจาก collection categories
+// (หนังสือพิมพ์รายวันใช้ /issues/YYYY-MM-DD) รหัสของหมวดมาจาก collection categories (เพิ่มที่ /admin/categories)
 // ไม่มีหมวดหมู่หรือไม่พบรหัส = doc-xxxx
-const CATEGORY_CODES = {
-  [DAILY_CATEGORY]: "newspaper",
-  "นิตยสาร": "magazine",
-  "ฉบับพิเศษ": "special",
-};
-
 // เลขรันต่อหมวด เพิ่มแบบ atomic (เลขที่ใช้ไปแล้วไม่นำกลับมาใช้ แม้งานจะล้มเหลว)
 async function nextIssueCode(db, category) {
-  const added = category && !CATEGORY_CODES[category] && (await db.collection("categories").findOne({ name: category }));
-  const prefix = CATEGORY_CODES[category] ?? (added?.code || "doc");
+  const found = category ? await db.collection("categories").findOne({ name: category }) : null;
+  const prefix = found?.code ?? "doc";
   const counter = await db
     .collection("counters")
     .findOneAndUpdate({ _id: `issueCode:${prefix}` }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" });

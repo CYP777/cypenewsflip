@@ -7,13 +7,7 @@ import { AuditLog, Category, Issue, Upload } from "../models/index.js";
 const router = Router();
 const NAME_MAX = 100;
 const CODE = /^[a-z]{2,20}$/; // ตัวอักษรอย่างเดียว ให้ตรงกับรูปแบบ URL ใน routes/issue.js (ISSUE_CODE)
-// หมวดหมู่ของระบบ ลบไม่ได้ (ตรงกับ CATEGORY_CODES ใน worker/src/index.js)
-const BUILT_IN = [
-  { name: "หนังสือพิมพ์รายวัน", code: "newspaper" },
-  { name: "นิตยสาร", code: "magazine" },
-  { name: "ฉบับพิเศษ", code: "special" },
-];
-const RESERVED_CODES = new Set([...BUILT_IN.map((c) => c.code), "doc"]); // doc = เอกสารที่ไม่มีหมวดหมู่
+const NO_CATEGORY_CODE = "doc"; // worker ใช้กับเอกสารที่ไม่มีหมวดหมู่
 // รหัสที่ระบบตั้งให้เมื่อไม่ได้กรอก: พยัญชนะล้วน จึงไม่บังเอิญเป็นคำ
 const CODE_LETTERS = "bcdfghjkmnpqrstvwxz";
 const randomCode = () => Array.from({ length: 6 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join("");
@@ -30,19 +24,29 @@ const createWithRandomCode = async (doc, attempts = 5) => {
 const audit = (req, action, id, before, after) =>
   AuditLog.create({ actor: { type: "user", id: req.member.id }, action, targetType: "category", targetId: String(id), before, after });
 
-// GET /api/admin/categories -> [{ id, name, code, builtIn, inUse }] หมวดหมู่ของระบบก่อน แล้วเรียงตามเวลาที่เพิ่ม
+// จำนวนเอกสารต่อหมวด รวมที่ยังประมวลผลไม่เสร็จและไฟล์ในถังขยะ (กู้คืนได้)
+// งานอัปโหลดกับฉบับที่สร้างแล้วเป็นเอกสารเดียวกัน (issueId) นับครั้งเดียว
+const countDocuments = async (match = { category: { $ne: null } }) => {
+  const rows = await Issue.aggregate([
+    { $match: match },
+    { $project: { category: 1 } },
+    {
+      $unionWith: {
+        coll: Upload.collection.name,
+        pipeline: [{ $match: match }, { $project: { _id: "$issueId", category: 1 } }],
+      },
+    },
+    { $group: { _id: { id: "$_id", category: "$category" } } },
+    { $group: { _id: "$_id.category", count: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((r) => [r._id, r.count]));
+};
+
+// GET /api/admin/categories -> [{ id, name, code, documentCount }] เรียงตามเวลาที่เพิ่ม
 router.get("/", async (_req, res, next) => {
   try {
-    const [added, ...used] = await Promise.all([
-      Category.find().sort({ createdAt: 1, _id: 1 }).lean(),
-      Issue.distinct("category"),
-      Upload.distinct("category"),
-    ]);
-    const names = new Set(used.flat());
-    res.json([
-      ...BUILT_IN.map((c) => ({ id: c.code, ...c, builtIn: true, inUse: names.has(c.name) })),
-      ...added.map((c) => ({ id: c._id, name: c.name, code: c.code, builtIn: false, inUse: names.has(c.name) })),
-    ]);
+    const [categories, counts] = await Promise.all([Category.find().sort({ createdAt: 1, _id: 1 }).lean(), countDocuments()]);
+    res.json(categories.map((c) => ({ id: c._id, name: c.name, code: c.code, documentCount: counts.get(c.name) ?? 0 })));
   } catch (e) {
     next(e);
   }
@@ -55,31 +59,32 @@ router.post("/", async (req, res, next) => {
     const name = typeof rawName === "string" ? rawName.trim().replace(/\s+/g, " ") : "";
     if (!name || name.length > NAME_MAX) return res.status(400).json({ error: "invalid_name" });
     if (sentCode !== "" && (typeof sentCode !== "string" || !CODE.test(sentCode))) return res.status(400).json({ error: "invalid_code" });
-    if (BUILT_IN.some((c) => c.name === name)) return res.status(409).json({ error: "name_taken" });
-    if (RESERVED_CODES.has(sentCode)) return res.status(409).json({ error: "code_taken" });
+    if (sentCode === NO_CATEGORY_CODE) return res.status(409).json({ error: "code_taken" });
 
     const doc = { name, createdBy: req.member.id };
     const category = await (sentCode ? Category.create({ ...doc, code: sentCode }) : createWithRandomCode(doc));
     const { code } = category;
     await audit(req, "category.created", category._id, null, { name, code });
-    res.status(201).json({ id: category._id, name, code, builtIn: false, inUse: false });
+    res.status(201).json({ id: category._id, name, code, documentCount: 0 });
   } catch (e) {
     if (e.code === 11000) return res.status(409).json({ error: e.keyPattern?.code ? "code_taken" : "name_taken" });
     next(e);
   }
 });
 
-// DELETE /api/admin/categories/:id  ลบได้เฉพาะหมวดหมู่ที่ไม่มีเอกสารใช้ (รวมไฟล์ในถังขยะ เพราะกู้คืนได้)
+// DELETE /api/admin/categories/:id { force? }  เอกสารในหมวดไม่ถูกแก้ ชื่อหมวดและลิงก์เดิมยังอยู่
+// มีเอกสารใช้อยู่ต้องส่ง force: true (หน้าเว็บเตือนผู้ใช้ก่อน)
 router.delete("/:id", async (req, res, next) => {
   try {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ error: "invalid_id" });
     const category = await Category.findById(req.params.id).lean();
     if (!category) return res.status(404).json({ error: "not_found" });
     const { name, code } = category;
-    if ((await Issue.exists({ category: name })) || (await Upload.exists({ category: name })))
+    const documentCount = (await countDocuments({ category: name })).get(name) ?? 0;
+    if (documentCount > 0 && req.body?.force !== true)
       return res.status(409).json({ error: "category_in_use" });
     await Category.deleteOne({ _id: category._id });
-    await audit(req, "category.deleted", category._id, { name, code }, null);
+    await audit(req, "category.deleted", category._id, { name, code, documentCount }, null);
     res.json({ id: category._id });
   } catch (e) {
     next(e);
