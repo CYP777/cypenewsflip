@@ -6,6 +6,7 @@ import sharp from "sharp";
 import { AuditLog, Folder, Issue, Job, Upload } from "../models/index.js";
 import { mergeImages, mergeSources } from "../mergePdf.js";
 import { decryptPage, signPage } from "../pageCrypto.js";
+import { accessOf, hashPassword, readPassword, validPassword } from "../issuePassword.js";
 import { copyObject, getObjectStream, objectSize, putObject, signGet, signPut } from "../r2.js";
 import { requireAdmin } from "../middleware/requireMember.js";
 import { runWorker } from "../workerTrigger.js";
@@ -46,6 +47,11 @@ const PUBLISH_FILTERS = new Map([
   ["scheduled", () => ({ status: "ready", publishAt: { $gt: new Date() } })],
   ["unpublished", () => ({ status: "unpublished" })],
   ["not_ready", () => ({})],
+]);
+// การมองเห็น: สาธารณะ | ต้องใส่รหัสผ่าน (null ตรงกับเอกสารเก่าที่ไม่มีค่านี้ด้วย)
+const ACCESS_FILTERS = new Map([
+  ["open", { passwordHash: null }],
+  ["restrict_password", { passwordHash: { $ne: null } }],
 ]);
 const SEARCH_MAX = 100;
 // ชื่อที่ผู้ใช้เห็นในรายการ (ตรงกับ issueLabel ใน frontend/src/lib/issue.js)
@@ -96,7 +102,10 @@ const parseSettings = (settings) => {
   }
   return Object.keys(parsed).length ? parsed : null;
 };
-// ค่าอื่น (คำอธิบาย คำหลัก การมองเห็น) ที่หน้าอ่านยังไม่ใช้ ส่งมาครบทั้งชุดเช่นกัน
+// รหัสผ่านสำหรับอ่านจากหน้าสร้าง/แก้ไข -> hash, null = สาธารณะ, undefined = ไม่ได้ส่งมา, false = ไม่ถูกต้อง
+const parsePassword = async (password) =>
+  password === undefined || password === null ? password : validPassword(password) && hashPassword(password);
+// ค่าอื่น (คำอธิบาย คำหลัก เครื่องมือค้นหา) ที่หน้าอ่านยังไม่ใช้ ส่งมาครบทั้งชุดเช่นกัน
 const parseEditor = (editor) => (editor === undefined ? undefined : parseFlat(editor, (v) => v.length <= 2000));
 
 // วันที่วันนี้ตามเวลาไทย (YYYY-MM-DD)
@@ -139,6 +148,7 @@ const toSummary = async (it) => ({
   category: it.category ?? null,
   daily: Boolean(it.daily),
   status: it.status,
+  access: accessOf(it),
   publishAt: it.publishAt,
   pageCount: it.pageCount ?? 0,
   version: it.version ?? 0,
@@ -167,6 +177,7 @@ const SUMMARY_FIELDS = {
   updatedAt: 1,
   "cover.thumb": 1,
   "sourceFile.uploadId": 1,
+  passwordHash: 1,
 };
 
 // slug ของฉบับที่ผู้อ่านเปิดได้แล้ว (ต้องโหลด code มาด้วย) null = ยังเปิดไม่ได้
@@ -180,6 +191,7 @@ const uploadSummary = (u) => ({
   category: u.category ?? null,
   publishAt: u.publishAt,
   status: u.status,
+  access: accessOf(u),
   error: u.error ?? null,
   fileCount: u.files.length,
   totalSize: u.files.reduce((n, f) => n + (f.size || 0), 0),
@@ -395,12 +407,13 @@ router.post("/issues/:id/reprocess", async (req, res, next) => {
 
 // ---------- อัปโหลดจากหน้า Admin ----------
 
-// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&createdFrom=][&title=][&q=]  งานอัปโหลดของผู้ใช้คนนี้
+// GET /api/admin/uploads?page=1&limit=10[&trash=1][&folder=<id>|root][&sort=][&publish=][&access=][&createdFrom=][&title=][&q=]  งานอัปโหลดของผู้ใช้คนนี้
 // folder=<id> รวมไฟล์จาก Drive และของคนอื่น (own = false) ที่ผู้ใช้คนนี้จัดเข้าโฟลเดอร์ไว้ด้วย
 // trash=1 = เฉพาะที่อยู่ในถังขยะ, ไม่ส่ง = เฉพาะที่ยังไม่ถูกลบ (เอกสารเก่าไม่มี deletedAt นับว่ายังไม่ถูกลบ)
 // folder=root = เฉพาะที่อยู่นอกโฟลเดอร์, ไม่ส่ง = ทุกโฟลเดอร์
 // sort=newest (ค่าเริ่มต้น) | oldest | name | name-desc
 // publish=published | scheduled | unpublished | not_ready, ไม่ส่ง = ทุกสถานะ
+// access=open | restrict_password, ไม่ส่ง = ทั้งหมด
 // title= ชื่อตรงทั้งชื่อ (หน้าแก้ไขใช้หาไฟล์จาก URL)
 // q= คำค้นในชื่อที่แสดง (ทุกคำต้องเจอ) ถ้าไม่ส่ง folder จะรวมไฟล์จาก Drive และของคนอื่นในทุกโฟลเดอร์ของผู้ใช้คนนี้ด้วย
 // createdFrom=YYYY-MM-DD ตามเวลาไทย = สร้างตั้งแต่วันนั้นเป็นต้นมา
@@ -410,11 +423,12 @@ router.get("/uploads", async (req, res, next) => {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 10, 1), 50);
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const trash = req.query.trash === "1";
-    const { folder, sort = "newest", publish, createdFrom, title, q = "" } = req.query;
+    const { folder, sort = "newest", publish, access, createdFrom, title, q = "" } = req.query;
     if (folder !== undefined && folder !== "root" && !mongoose.isObjectIdOrHexString(folder))
       return res.status(400).json({ error: "invalid_folder" });
     if (!UPLOAD_SORTS.has(sort)) return res.status(400).json({ error: "invalid_sort" });
     if (publish !== undefined && !PUBLISH_FILTERS.has(publish)) return res.status(400).json({ error: "invalid_publish" });
+    if (access !== undefined && !ACCESS_FILTERS.has(access)) return res.status(400).json({ error: "invalid_access" });
     if (title !== undefined && typeof title !== "string") return res.status(400).json({ error: "invalid_title" });
     if (typeof q !== "string" || q.length > SEARCH_MAX) return res.status(400).json({ error: "invalid_query" });
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -426,6 +440,7 @@ router.get("/uploads", async (req, res, next) => {
       ...(folder && { folderId: folder === "root" ? null : new mongoose.Types.ObjectId(folder) }),
       ...(from && { createdAt: { $gte: from } }),
       ...(title !== undefined && { issueTitle: title }),
+      ...ACCESS_FILTERS.get(access),
     };
     if (words.length) filter._id = { $in: await searchIds(Upload, filter, words) };
     // ฉบับจาก Drive/ของคนอื่นที่จัดไว้ในโฟลเดอร์นี้ หรือทุกโฟลเดอร์เมื่อค้นหา (null = ไม่มี)
@@ -441,6 +456,7 @@ router.get("/uploads", async (req, res, next) => {
           ...(from && { createdAt: { $gte: from } }),
           ...(title !== undefined && { issueTitle: title }),
           ...(publish && PUBLISH_FILTERS.get(publish)()),
+          ...ACCESS_FILTERS.get(access),
         };
         if (words.length) placed._id = { $in: await searchIds(Issue, placed, words) };
       }
@@ -525,6 +541,7 @@ const driveSummary = (it) => ({
   issueTitle: it.issueTitle ?? null,
   category: it.category ?? null,
   publishAt: it.publishAt,
+  access: accessOf(it),
   status: "done", // มีฉบับแล้ว = แปลงเสร็จแล้ว
   error: null,
   version: it.version ?? null,
@@ -544,12 +561,14 @@ router.get("/uploads/:id", async (req, res, next) => {
     const issue = await (upload ? Issue.findById(upload.issueId) : Issue.findOne(driveIssue(req))).lean();
     if (!upload && !issue) return res.status(404).json({ error: "not_found" });
     const published = issue && (await Issue.exists({ _id: issue._id, ...visible() }));
-    const { settingsOverride, editor } = upload ?? issue;
+    const { settingsOverride, editor, passwordHash } = upload ?? issue;
     res.json({
       ...(upload ? { ...uploadSummary(upload), own: isOwn(req, upload) } : driveSummary(issue)),
       toolbarPosition: settingsOverride?.toolbarPosition ?? null,
       design: settingsOverride?.design ?? null,
       editor: editor ?? null,
+      // ทุกคนในหน้า Admin แก้รหัสได้อยู่แล้วจึงดูได้ null = ไม่มีรหัส หรือแสดงไม่ได้
+      password: readPassword(passwordHash),
       slug: published ? issueSlug(issue) : null,
       viewer: req.member.label,
       sources: !upload || issue?.pages?.length
@@ -658,7 +677,8 @@ router.get("/uploads/:id/pages/:pageNo", async (req, res, next) => {
 });
 
 // PATCH /api/admin/uploads/:id  (งานอัปโหลดของทุกคน หรือฉบับจาก Drive; folderId เฉพาะของตัวเอง) ส่งเฉพาะค่าที่ต้องการแก้
-// { folderId?: <id> | null, issueTitle?, category?, settings?: { toolbarPosition?: { mobile, desktop }, design? }, editor? }
+// { folderId?: <id> | null, issueTitle?, category?, settings?: { toolbarPosition?: { mobile, desktop }, design? }, editor?, password?: string | null }
+// password: ตั้งรหัสผ่านสำหรับอ่าน, null = สาธารณะ
 router.patch("/uploads/:id", async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -679,6 +699,9 @@ router.patch("/uploads/:id", async (req, res, next) => {
     const parsed = parseSettings(settings);
     if (parsed === null) return res.status(400).json({ error: "invalid_settings" });
     for (const [key, value] of Object.entries(parsed ?? {})) content[`settingsOverride.${key}`] = value;
+    const passwordHash = await parsePassword(req.body?.password);
+    if (passwordHash === false) return res.status(400).json({ error: "invalid_password" });
+    if (passwordHash !== undefined) content.passwordHash = passwordHash;
     const editing = Object.keys(content).length > 0;
 
     if (folderId === undefined && !editor && !editing) return res.status(400).json({ error: "nothing_to_update" });
@@ -698,14 +721,15 @@ router.patch("/uploads/:id", async (req, res, next) => {
       { $set: set },
       { returnDocument: "before" }
     ).lean();
-    const auditEdit = (issueId, { issueTitle, category, settingsOverride }) => {
+    const auditEdit = (issueId, { issueTitle, category, settingsOverride, passwordHash: oldHash }) => {
       const { toolbarPosition, design } = settingsOverride ?? {};
-      const old = { issueTitle, category, toolbarPosition, design };
+      const old = { issueTitle, category, toolbarPosition, design, access: accessOf({ passwordHash: oldHash }) };
       return audit(req, "issue.edited", issueId, old, {
         ...old,
         ...(content.issueTitle && { issueTitle: content.issueTitle }),
         ...(content.category && { category: content.category }),
         ...parsed,
+        ...(passwordHash !== undefined && { access: accessOf({ passwordHash }), passwordChanged: Boolean(passwordHash) }),
       });
     };
     if (!before) {
@@ -887,7 +911,7 @@ router.post("/upload-files", async (req, res, next) => {
 });
 
 // POST /api/admin/uploads  รวมไฟล์ที่อัปขึ้นแล้วตามลำดับ แล้วส่งให้ worker สร้างเป็นเอกสารใหม่
-// { issueTitle, category, publishAt?, settings?: { toolbarPosition?: { mobile, desktop }, design? }, editor?, files: [{ key, name, size, type }] }
+// { issueTitle, category, publishAt?, settings?: { toolbarPosition?: { mobile, desktop }, design? }, editor?, password?, files: [{ key, name, size, type }] }
 // วันที่ของเอกสาร = วันที่อัปโหลด (เวลาไทย)
 router.post("/uploads", async (req, res, next) => {
   try {
@@ -899,6 +923,8 @@ router.post("/uploads", async (req, res, next) => {
     if (settingsOverride === null) return res.status(400).json({ error: "invalid_settings" });
     const editor = parseEditor(req.body?.editor);
     if (editor === null) return res.status(400).json({ error: "invalid_editor" });
+    const passwordHash = await parsePassword(req.body?.password);
+    if (passwordHash === false) return res.status(400).json({ error: "invalid_password" });
 
     let at = defaultPublishAt(issueDate);
     if (publishAt !== undefined && publishAt !== null && publishAt !== "") {
@@ -943,6 +969,7 @@ router.post("/uploads", async (req, res, next) => {
       category,
       settingsOverride,
       editor,
+      passwordHash,
       publishAt: at,
       files: [],
       status: "queued",

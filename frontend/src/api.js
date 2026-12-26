@@ -1,12 +1,14 @@
 import { isOwnUpload } from "@/lib/issue";
 import { sessionPublicKey } from "@/lib/pageCrypto";
+import { issueGrant, saveIssueGrant } from "@/lib/issueGrant";
 import { embedToken, isFramed, refreshToken } from "@/lib/embed";
 const BASE = import.meta.env.VITE_API_URL ?? "";
 const DEV_TOKEN = import.meta.env.VITE_DEV_TOKEN;
 
-async function request(path, { method = "GET", body } = {}, retried = false) {
+async function request(path, { method = "GET", body, grant } = {}, retried = false) {
   const headers = DEV_TOKEN ? { "x-dev-token": DEV_TOKEN } : {};
   if (embedToken()) headers.Authorization = `Bearer ${embedToken()}`;
+  if (grant) headers["X-Issue-Grant"] = grant;
   const isFile = body instanceof Blob;
   if (body !== undefined) headers["Content-Type"] = isFile ? body.type : "application/json";
   const res = await fetch(`${BASE}${path}`, {
@@ -16,7 +18,7 @@ async function request(path, { method = "GET", body } = {}, retried = false) {
     body: body === undefined || isFile ? body : JSON.stringify(body),
   });
   if (res.status === 401 && isFramed) {
-    if (!retried && (await refreshToken())) return request(path, { method, body }, true);
+    if (!retried && (await refreshToken())) return request(path, { method, body, grant }, true);
   } else if (res.status === 401 && !new URLSearchParams(location.search).has("login_error")) redirectToLogin();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -48,13 +50,19 @@ export const listIssues = (month, category) =>
   get(`/api/issues?${new URLSearchParams({ month, ...(category ? { category } : {}) })}`);
 export const listCategories = () => get("/api/issues/categories");
 export const getLatestIssue = () => get("/api/issues/latest");
-export const getIssuePages = (id) => get(`/api/issues/${encodeURIComponent(id)}/pages`);
-// ที่อยู่ของภาพหน้า -> { url, key } เปิดด้วย loadPage ใน lib/pageCrypto.js
-async function getPage(base, pageNo, size) {
-  const pk = await sessionPublicKey();
-  return get(`${base}/pages/${pageNo}?${new URLSearchParams({ size, ...(pk && { pk }) })}`);
+// error "password_required" = ต้องใส่รหัสผ่านก่อน (unlockIssue)
+export const getIssuePages = (id) => request(`/api/issues/${encodeURIComponent(id)}/pages`, { grant: issueGrant(id) });
+// ใส่รหัสผ่านของเอกสาร: จำใบผ่านไว้ทั้ง id และ slug เพราะหน้าอ่านเรียก API ด้วยทั้งสองแบบ
+export async function unlockIssue(idOrSlug, password) {
+  const { id, slug, grant } = await request(`/api/issues/${encodeURIComponent(idOrSlug)}/unlock`, { method: "POST", body: { password } });
+  if (grant) for (const key of new Set([idOrSlug, id, slug])) saveIssueGrant(key, grant);
 }
-export const getIssuePage = (id, pageNo, size = "read") => getPage(`/api/issues/${encodeURIComponent(id)}`, pageNo, size);
+// ที่อยู่ของภาพหน้า -> { url, key } เปิดด้วย loadPage ใน lib/pageCrypto.js
+async function getPage(base, pageNo, size, grant) {
+  const pk = await sessionPublicKey();
+  return request(`${base}/pages/${pageNo}?${new URLSearchParams({ size, ...(pk && { pk }) })}`, { grant });
+}
+export const getIssuePage = (id, pageNo, size = "read") => getPage(`/api/issues/${encodeURIComponent(id)}`, pageNo, size, issueGrant(id));
 
 // Admin
 export const listJobs = (limit = 10) => get(`/api/admin/jobs?limit=${limit}`);
@@ -67,8 +75,8 @@ export const reprocessIssue =(id) => request(`/api/admin/issues/${id}/reprocess`
 // folder: id ของโฟลเดอร์ | "root" (นอกโฟลเดอร์) | undefined (ทั้งหมด)
 // sort: "newest" | "oldest" | "name" | "name-desc"
 // title: ชื่อตรงทั้งชื่อ, q: คำค้นในชื่อ
-// publish: "published" | "scheduled" | "unpublished" | "not_ready", createdFrom: "YYYY-MM-DD" (ว่าง = ไม่กรอง)
-export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort, publish, createdFrom, title, q } = {}) =>
+// publish: "published" | "scheduled" | "unpublished" | "not_ready", access: "open" | "restrict_password", createdFrom: "YYYY-MM-DD" (ว่าง = ไม่กรอง)
+export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort, publish, access, createdFrom, title, q } = {}) =>
   get(
     `/api/admin/uploads?${new URLSearchParams({
       page,
@@ -77,6 +85,7 @@ export const listUploads = (page = 1, limit = 10, { trash = false, folder, sort,
       ...(folder && { folder }),
       ...(sort && { sort }),
       ...(publish && { publish }),
+      ...(access && { access }),
       ...(createdFrom && { createdFrom }),
       ...(title && { title }),
       ...(q && { q }),
@@ -93,7 +102,7 @@ export const getUploadFile = (id, index) => get(`/api/admin/uploads/${encodeURIC
 export const getUploadDownload = (id) => get(`/api/admin/uploads/${encodeURIComponent(id)}/download`);
 // ลิงก์ดาวน์โหลดภาพปกขนาดใหญ่ (WebP) -> { url }
 export const getIssueCover = (issueId) => get(`/api/admin/issues/${encodeURIComponent(issueId)}/cover`);
-// changes: { folderId?, issueTitle?, category?, settings?, editor? }
+// changes: { folderId?, issueTitle?, category?, settings?, editor?, password? } password: null = สาธารณะ
 export const updateUpload = (id, changes) =>
   request(`/api/admin/uploads/${encodeURIComponent(id)}`, { method: "PATCH", body: changes });
 // order: sourceNo ของทุกหน้าตามลำดับใหม่ (จาก getUpload().pages)

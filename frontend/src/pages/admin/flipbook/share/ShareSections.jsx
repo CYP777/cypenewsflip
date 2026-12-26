@@ -49,7 +49,7 @@ function useCopy() {
   return [copied, copy];
 }
 
-function CopyButton({ text, label }) {
+export function CopyButton({ text, label }) {
   const [copied, copy] = useCopy();
   return (
     <InputGroupButton

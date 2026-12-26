@@ -182,7 +182,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
                     )}
                   </CardTitle>
                   <CardDescription>แก้ไขล่าสุดเมื่อ {formatDateTime(u.updatedAt)}</CardDescription>
-                  <AccessBadge status={u.status} />
+                  <AccessBadge status={u.status} access={u.access} />
                   {u.lastError && (
                     <CardDescription className="text-destructive">{u.lastError}</CardDescription>
                   )}

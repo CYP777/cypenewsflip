@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
-import { ArrowDownToLine, EllipsisVertical, Folder as FolderIcon, FolderOutput, ImageDown, Lock, Trash2, UnlockIcon } from "lucide-react";
+import { ArrowDownToLine, EllipsisVertical, Folder as FolderIcon, FolderOutput, ImageDown, KeyRound, Lock, Trash2, UnlockIcon } from "lucide-react";
 import { deleteUpload } from "@/api";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ACCESS_OPTIONS } from "@/lib/access";
 import { editPath, isOwnUpload, issueLabel } from "@/lib/issue";
 import SharePanel from "../flipbook/share/SharePanel";
 import { fileErrorText } from "./useFileActions";
@@ -34,8 +35,8 @@ export function CardLink({ upload }) {
   );
 }
 
-// สถานะการเข้าถึงของฉบับ (unpublished = ถอนการเผยแพร่)
-export function AccessBadge({ status }) {
+// สถานะการเข้าถึงของฉบับ (unpublished = ถอนการเผยแพร่) access = การมองเห็น (lib/access.js)
+export function AccessBadge({ status, access }) {
   return status === "unpublished" ? (
     <Badge className="bg-muted text-muted-foreground">
       <Lock />
@@ -43,8 +44,8 @@ export function AccessBadge({ status }) {
     </Badge>
   ) : (
     <Badge className="bg-brand/30 text-brand">
-      <UnlockIcon />
-      การเข้าถึงแบบเปิด
+      {access === "open" ? <UnlockIcon /> : <KeyRound />}
+      {ACCESS_OPTIONS.find((o) => o.id === access)?.label}
     </Badge>
   );
 }

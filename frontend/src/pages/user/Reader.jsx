@@ -1,17 +1,19 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import Flipbook from "@/components/Flipbook";
 import { ErrorMessage, Loading } from "@/components/Status";
 import { getIssuePages } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
 import { issueLabel } from "@/lib/issue";
+import PasswordForm from "./PasswordForm";
 
 // :id เป็นวันที่ (หนังสือพิมพ์รายวัน) หรือ code ของเอกสารอื่น เช่น magazine-0001
 // ลิงก์เก่าที่ใช้ id ของเอกสาร จะถูกเปลี่ยน URL เป็นแบบหลัก
 // embed: ใช้ใน /embed/:id ไม่มีหัวเรื่อง เต็มความสูงของ iframe
 function Reader({ embed = false }) {
   const { id } = useParams();
-  const { data: issue, error } = useFetch(id, () => getIssuePages(id));
+  const [unlocks, setUnlocks] = useState(0); // เพิ่มเมื่อใส่รหัสผ่านถูก เพื่อโหลดใหม่
+  const { data: issue, error } = useFetch(`${id}#${unlocks}`, () => getIssuePages(id));
   const title = issue ? issueLabel(issue) : null;
   const navigate = useNavigate();
   const slug = issue?.slug;
@@ -24,6 +26,7 @@ function Reader({ embed = false }) {
     if (title) document.title = title;
   }, [title]);
 
+  if (error?.message === "password_required") return <PasswordForm key={id} id={id} onUnlocked={() => setUnlocks((n) => n + 1)} />;
   if (error) return <ErrorMessage error={error} notFound="ไม่พบเอกสารนี้" />;
   if (!issue) return <Loading />;
 

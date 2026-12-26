@@ -7,11 +7,12 @@ export const DEFAULT_FORM = {
   description: "",
   keywords: "",
   access: "open",
+  password: "", // เลือก "เข้ารหัส" แล้วแผงการมองเห็นสุ่มให้ทันที
   searchIndex: "approve_permission",
   ...DEFAULT_DESIGN,
 };
 
-const EDITOR_KEYS = ["description", "keywords", "access", "searchIndex"];
+const EDITOR_KEYS = ["description", "keywords", "searchIndex"];
 const DESIGN_KEYS = Object.keys(DEFAULT_DESIGN).filter((k) => !k.startsWith("toolbar_position"));
 // ข้ามค่าที่ชนิดไม่ตรง (ช่องที่เคยเป็นตัวเลือกแบบอื่น) ให้ใช้ค่าเริ่มต้นแทน
 const pick = (obj, keys) =>
@@ -29,6 +30,8 @@ export const toForm = (upload) => ({
   ...pick(upload.design, DESIGN_KEYS),
   title: upload.issueTitle ?? "",
   category: upload.category ?? "",
+  access: upload.access,
+  password: upload.password ?? "",
   toolbar_position_mobile: upload.toolbarPosition?.mobile ?? DEFAULT_FORM.toolbar_position_mobile,
   toolbar_position_desktop: upload.toolbarPosition?.desktop ?? DEFAULT_FORM.toolbar_position_desktop,
 });
@@ -43,6 +46,7 @@ export const toChanges = (form, keys = Object.keys(form)) => {
   return {
     ...(keys.includes("title") && { issueTitle: form.title }),
     ...(keys.includes("category") && { category: form.category }),
+    ...((keys.includes("access") || keys.includes("password")) && { password: form.access === "open" ? null : form.password }),
     ...(Object.keys(settings).length > 0 && { settings }),
     ...(keys.some((k) => EDITOR_KEYS.includes(k)) && { editor: pick(form, EDITOR_KEYS) }),
   };
