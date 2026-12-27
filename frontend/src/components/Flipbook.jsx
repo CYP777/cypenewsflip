@@ -98,43 +98,49 @@ const BookContext = createContext(null);
 // เลื่อนเล่มเมื่อกระโดดไปหน้าอื่น (ตอนพลิก เล่มเลื่อนตามกระดาษแทน ดู followFlip)
 const SHIFT_TRANSITION = "transform 300ms ease";
 
+// กระดาษหนึ่งแผ่น: page-flip (ที่ patch ไว้) ใช้ div นอกเป็นกล่องตัดตามรอยพับ แล้วหมุน data-sheet ข้างในกลับ
+// ทุกเฟรมจึงเปลี่ยนแค่ transform ไม่ต้องวาดใหม่ data-shade คือเงาที่รอยพับ (สไตล์ใน index.css)
+// data-sheet ต้องเป็นลูกคนแรก และห้ามใส่ style ที่ React ดูแลเอง เพราะไลบรารีเขียนทับ
+function PageSheet({ ref, children }) {
+  return (
+    <div ref={ref} data-density="soft">
+      <div data-sheet="" className="relative h-full w-full overflow-hidden bg-white">
+        {children}
+        <span data-shade="" className="pointer-events-none absolute top-0 left-0 hidden" aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
+
 // หน้าว่างคู่กับปก/หน้าท้ายในโหมดหน้าคู่ ให้ทุกคู่เป็นหน้าคู่ธรรมดา
 // (showCover ของ page-flip รองรับเฉพาะปกแข็ง: ปกอ่อนพลิกกลับแล้วหน้าเดิมค้างอยู่ใต้ปก)
-// ต้องทึบสีเดียวกับพื้นหลัง: ระหว่างพลิก ไลบรารีวาดหน้านี้ทับหน้าเดิมที่กำลังถูกเปิดออก ถ้าโปร่งใสจะเห็นหน้าเดิมทะลุ
+// โปร่งใสเสมอ: data-sheet="clear" บอก page-flip (ที่ patch ไว้) ให้ตัดหน้าเดิมที่กำลังถูกเปิดออกตามรอยพับ แทนการบังด้วยหน้านี้
 function BlankPage({ ref }) {
-  return <div ref={ref} className="bg-muted" aria-hidden="true" />;
+  return (
+    <div ref={ref} data-density="soft" aria-hidden="true">
+      <div data-sheet="clear" />
+    </div>
+  );
 }
 
 // หน้าหนึ่งของ flipbook: react-pageflip ส่ง ref มาและกำหนดขนาด div ให้เอง
 function BookPage({ page, index, ref }) {
-  const { fetchImage, current, watermark, total, framed } = useContext(BookContext);
-  const divRef = useRef(null);
+  const { fetchImage, current, watermark, total, framed, pageW, pageH } = useContext(BookContext);
   const canvasRef = useRef(null);
   const { status, img } = usePageImage(fetchImage, page.pageNo, "read", Math.abs(index - current) <= PRELOAD_RANGE);
 
-  const setRefs = useCallback(
-    (el) => {
-      divRef.current = el;
-      if (typeof ref === "function") ref(el);
-      else if (ref) ref.current = el;
-    },
-    [ref]
-  );
-
+  // วาดทันทีที่ได้ภาพ แม้หน้ายังซ่อนอยู่ (page-flip สั่ง display: none จึงวัดขนาดจาก div ไม่ได้)
+  // ถ้ารอวาดตอนหน้าเริ่มโผล่ การวาดจะตรงกับเฟรมแรกของการพลิกแล้วกระตุก
   useEffect(() => {
-    if (!img) return;
-    const div = divRef.current;
-    const draw = () => {
-      if (div.clientWidth && div.clientHeight) paint(canvasRef.current, img, div.clientWidth, div.clientHeight, watermark);
-    };
-    draw();
-    const ro = new ResizeObserver(draw);
-    ro.observe(div);
-    return () => ro.disconnect();
-  }, [img, watermark]);
+    if (!img || pageW <= 0) return;
+    paint(canvasRef.current, img, pageW, pageH, watermark);
+    // เบราว์เซอร์เลื่อนการวาดจริงไปจนกว่า canvas จะโผล่ ขอ bitmap เพื่อบังคับให้วาดเสร็จตอนนี้
+    // (getImageData ใช้ไม่ได้ เพราะ shield ทำให้อ่านพิกเซลไม่ได้)
+    createImageBitmap(canvasRef.current).then((bitmap) => bitmap.close(), () => {});
+  }, [img, watermark, pageW, pageH]);
 
   return (
-    <div ref={setRefs} className="overflow-hidden bg-white" data-density="soft">
+    <PageSheet ref={ref}>
       <canvas
         ref={canvasRef}
         role="img"
@@ -142,15 +148,16 @@ function BookPage({ page, index, ref }) {
         draggable={false}
         className="block"
       />
+      <span className="page-spine" aria-hidden="true" />
       {framed && <span className="pointer-events-none absolute inset-0 border border-black/50" aria-hidden="true" />}
       <StatusText status={status} />
-    </div>
+    </PageSheet>
   );
 }
 
 // มุมมองซูม: แสดงหน้าเดียวด้วยภาพความละเอียดสูง เลื่อนดูได้
 function ZoomView({ page, scale: zoom }) {
-  const { fetchImage, watermark, total, miniMap } = useContext(BookContext);
+  const { fetchImage, watermark, total, miniMap, seeThrough } = useContext(BookContext);
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const { status, img } = usePageImage(fetchImage, page.pageNo, "zoom", true);
@@ -171,7 +178,7 @@ function ZoomView({ page, scale: zoom }) {
 
   return (
     <>
-      <div ref={containerRef} className="absolute inset-0 flex overflow-auto bg-muted">
+      <div ref={containerRef} className={cn("absolute inset-0 flex overflow-auto", !seeThrough && "bg-muted")}>
         <canvas
           ref={canvasRef}
           role="img"
@@ -181,7 +188,7 @@ function ZoomView({ page, scale: zoom }) {
         />
         <StatusText status={status} />
       </div>
-      {miniMap && img && <MiniMap img={img} page={page} zoom={zoom} containerRef={containerRef} />}
+      {miniMap && img && <MiniMap img={img} page={page} zoom={zoom} containerRef={containerRef} atBottom={seeThrough} />}
     </>
   );
 }
@@ -189,7 +196,8 @@ function ZoomView({ page, scale: zoom }) {
 const MINI_MAP_SIZE = 120; // ด้านยาว (px)
 
 // แผนที่ย่อตอนซูม: กรอบบอกส่วนที่เห็นอยู่ กดหรือลากเพื่อเลื่อน
-function MiniMap({ img, page, zoom, containerRef }) {
+// atBottom: เว็บแม่ที่ใช้พื้นหลังของตัวเองมักวางปุ่มไว้มุมบน
+function MiniMap({ img, page, zoom, containerRef, atBottom }) {
   const canvasRef = useRef(null);
   const [view, setView] = useState(null);
   const scale = MINI_MAP_SIZE / Math.max(page.width, page.height);
@@ -231,7 +239,7 @@ function MiniMap({ img, page, zoom, containerRef }) {
   return (
     <div
       aria-hidden="true"
-      className="absolute top-3 right-5 z-10 touch-none cursor-pointer overflow-hidden border bg-white shadow-md"
+      className={cn("absolute right-5 z-10 touch-none cursor-pointer overflow-hidden border bg-white shadow-md", atBottom ? "bottom-5" : "top-3")}
       onPointerDown={pan}
       onPointerMove={pan}
     >
@@ -382,6 +390,7 @@ export default function Flipbook({
   toolbarPosition: positions,
   design: savedDesign,
   shareUrl,
+  transparent = false, // ไม่มีพื้นหลังของตัวเอง ให้เห็นพื้นหลังของเว็บแม่
   getPage = getIssuePage,
   device,
 }) {
@@ -396,6 +405,7 @@ export default function Flipbook({
   const [layout, setLayout] = useState(() => (device ? (desktop ? "double" : "single") : defaultLayout()));
   const [showThumbs, setShowThumbs] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const seeThrough = transparent && !fullscreen; // เต็มจอไม่มีเว็บแม่อยู่ข้างหลัง
   const rootRef = useRef(null);
   const bookRef = useRef(null);
   const stageRef = useRef(null);
@@ -486,8 +496,11 @@ export default function Flipbook({
       total: pages.length,
       framed: design.clear_frame,
       miniMap: design.mini_map,
+      seeThrough,
+      pageW,
+      pageH,
     }),
-    [fetchImage, index, watermark, pages.length, design.clear_frame, design.mini_map]
+    [fetchImage, index, watermark, pages.length, design.clear_frame, design.mini_map, seeThrough, pageW, pageH]
   );
 
   // children ต้องคงเดิม ถ้าเปลี่ยน react-pageflip จะสร้างหน้าใหม่ทั้งเล่ม
@@ -542,8 +555,8 @@ export default function Flipbook({
     setZoomLevel(0);
     const flip = bookRef.current?.pageFlip();
     if (!flip) return;
-    if (delta > 0) flip.flipNext();
-    else flip.flipPrev();
+    if (delta > 0) flip.flipNext("bottom");
+    else flip.flipPrev("bottom");
   }, []);
 
   const jumpTo = useCallback(
@@ -659,6 +672,7 @@ export default function Flipbook({
       className={cn(
         "relative z-20 flex items-center justify-center gap-1 transition-opacity sm:gap-2",
         vertical ? "flex-col overflow-y-auto px-1 sm:px-0" : "flex-wrap pb-1 sm:pb-0",
+        seeThrough && "self-center rounded-xl p-1 shadow-md sm:p-1.5",
         // ใช้แป้นพิมพ์เลื่อนมาที่ปุ่มแล้วต้องเห็น
         toolbarHidden && "pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100"
       )}
@@ -726,22 +740,24 @@ export default function Flipbook({
     <BookContext value={ctx}>
       <div
         ref={rootRef}
-        className={cn("relative flex h-full gap-1 bg-background sm:gap-2 sm:p-1", vertical ? "flex-row" : "flex-col")}
+        className={cn("relative flex h-full gap-1 sm:gap-2 sm:p-1", !seeThrough && "bg-background", vertical ? "flex-row" : "flex-col")}
       >
         {toolbarFirst && toolbar}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 sm:gap-2">
           <div
             ref={stageRef}
+            data-layout={layout}
             // ตัดขอบซ้าย/ขวา: ตอนอยู่หน้าปก/หน้าท้าย เล่มเลื่อนไปครึ่งหน้า หน้าว่างที่คู่กันจึงยื่นเลยกล่อง
             className={cn(
-              "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center overflow-x-clip bg-muted",
+              "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center overflow-x-clip",
+              !seeThrough && "bg-muted",
               zoomed && "overflow-hidden"
             )}
             // page-flip พลิกหน้าด้วยเมาส์ทุกปุ่ม: ส่งต่อให้เฉพาะปุ่มซ้าย
             onMouseDownCapture={(e) => e.button !== 0 && e.stopPropagation()}
             onContextMenu={openMenu}
           >
-            <div ref={bookBoxRef} className="flex-none" style={bookStyle}>
+            <div ref={bookBoxRef} className={cn("flex-none", zoomed && seeThrough && "invisible")} style={bookStyle}>
               {pageW > 0 && (
                 <HTMLFlipBook
                   key={layout}
@@ -760,7 +776,7 @@ export default function Flipbook({
                   maxShadowOpacity={0.4}
                   showPageCorners={false}
                   verticalFold
-                  flippingTime={700}
+                  flippingTime={1100}
                   mobileScrollSupport={false}
                   onChangeState={(e) => e.data !== "read" && followFlip()}
                   onFlip={(e) => setIndex(toPageIndex(e.data))}
