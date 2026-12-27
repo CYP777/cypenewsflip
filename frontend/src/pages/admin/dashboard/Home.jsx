@@ -7,7 +7,7 @@ import { TabBar } from "@/components/admin/TabBar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
+import { LoadFailed } from "@/components/admin/LoadFailed";
 import { ListPagination } from "@/components/admin/ListPagination";
 import { useFetch } from "@/hooks/use-fetch";
 import { formatDateTime } from "@/lib/date";
@@ -38,7 +38,7 @@ export default function Home() {
   const navigate = useNavigate();
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((k) => k + 1);
-  const { ingest, start } = useIngest(refresh);
+  const { busy: ingesting, start } = useIngest(refresh);
   const { data: folders } = useFetch("folders", listFolders);
 
   // สั่ง worker ดึงไฟล์จาก Google Drive ทันที แล้วสลับไปแท็บไฟล์จาก Drive
@@ -64,7 +64,7 @@ export default function Home() {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-48">
             {tasks.map(({ id, label, icon: Icon, task }) => (
-              <DropdownMenuItem key={id} onClick={task} disabled={id === "pipeline" && ingest?.busy}>
+              <DropdownMenuItem key={id} onClick={task} disabled={id === "pipeline" && ingesting}>
                 <Icon />
                 {label}
               </DropdownMenuItem>
@@ -72,12 +72,6 @@ export default function Home() {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {ingest?.title && (
-        <Alert role="status" variant={ingest.error ? "destructive" : undefined} className="mx-auto mb-2 w-full max-w-7xl">
-          <AlertTitle>{ingest.title}</AlertTitle>
-          <AlertDescription>{ingest.message}</AlertDescription>
-        </Alert>
-      )}
       <TabBar tabs={SUB_TABS} activeId={subTab} onChange={setSubTab} />
       <section id={`panel-${subTab}`} role="tabpanel" aria-labelledby={`tab-${subTab}`}>
         <RecentList key={subTab} source={source} emptyMessage={empty} folders={folders} refreshKey={refreshKey} onChanged={refresh} />
@@ -92,7 +86,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, error: actionError, move, restrict, download, downloadCover, downloadingId } = useFileActions(onChanged);
+  const { busy, move, restrict, download, downloadCover, downloadingId } = useFileActions(onChanged);
   const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "delete", file }
   const closeDialog = () => setDialog(null);
   const closeAndRefresh = () => {
@@ -122,16 +116,8 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
 
   return (
     <div className="mx-auto w-full max-w-7xl">
-      {actionError && (
-        <Alert variant="destructive" className="mb-2">
-          <AlertTitle>{actionError}</AlertTitle>
-        </Alert>
-      )}
       {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>โหลดรายการไฟล์ไม่สำเร็จ</AlertTitle>
-          <AlertDescription>{error.message}</AlertDescription>
-        </Alert>
+        <LoadFailed title="โหลดรายการไฟล์ไม่สำเร็จ" onRetry={onChanged} />
       ) : loading && !data ? (
         <div aria-busy="true" className="flex flex-col gap-2">
           {Array.from({ length: PAGE_SIZE }, (_, i) => (

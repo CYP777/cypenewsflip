@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { LoadFailed } from "@/components/admin/LoadFailed";
 import EditorSidebar from "@/components/admin/EditorSidebar";
 import Flipbook from "@/components/Flipbook";
 import { Alert, AlertDescription } from "@/components/reui/alert";
@@ -32,9 +33,9 @@ export default function EditFlip() {
 
 function FindByName({ name }) {
   const { state } = useLocation();
-  const { data, error } = useFetch(name, () => listUploads(1, 50, { title: name }));
+  const { data, error, retry } = useFetch(name, () => listUploads(1, 50, { title: name }));
 
-  if (error) return <Message>โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่</Message>;
+  if (error) return <Message><LoadFailed title="โหลดข้อมูลไม่สำเร็จ" onRetry={retry} /></Message>;
   if (!data) return <Loading />;
   if (data.items.length === 0)
     return OBJECT_ID.test(name) ? <Navigate to={editPath({ id: name })} replace state={{ ...state, id: name }} /> : <Message>ไม่พบไฟล์นี้</Message>;
@@ -56,11 +57,11 @@ function FindByName({ name }) {
 }
 
 function LoadUpload({ id }) {
-  const { data: upload, error } = useFetch(id, () => getUpload(id));
+  const { data: upload, error, retry } = useFetch(id, () => getUpload(id));
 
   if (error?.status === 404 || error?.status === 400)
     return <Message>ไม่พบไฟล์นี้</Message>;
-  if (error) return <Message>โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่</Message>;
+  if (error) return <Message><LoadFailed title="โหลดข้อมูลไม่สำเร็จ" onRetry={retry} /></Message>;
   if (!upload) return <Loading />;
   return <LiveEditor key={upload.id} initial={upload} />;
 }

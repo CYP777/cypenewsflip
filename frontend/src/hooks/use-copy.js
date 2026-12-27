@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "@/components/ui/toast";
 
 // คัดลอกข้อความ -> [copied, copy] copied เป็น true ชั่วครู่หลังคัดลอกสำเร็จ
 export function useCopy() {
@@ -14,6 +15,7 @@ export function useCopy() {
       setCopied(true);
     } catch {
       setCopied(false);
+      toast.error("คัดลอกไม่สำเร็จ", { description: "กรุณาเลือกข้อความแล้วคัดลอกเอง" });
     }
   };
   return [copied, copy];

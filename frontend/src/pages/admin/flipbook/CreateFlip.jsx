@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import EditorSidebar from "@/components/admin/EditorSidebar";
 import { Button } from "@/components/ui/button";
-import { Alert, AlertDescription } from "@/components/reui/alert";
+import { toast } from "@/components/ui/toast";
 import { FileType, getFileType } from "@/components/reui/file-type";
 import { mergeUpload, putFile, requestUploadUrl } from "@/api";
 import { editPath } from "@/lib/issue";
@@ -337,7 +337,6 @@ function UploadArea({
   const { items, add, remove, retry, move, sortByName } = queue;
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState("");
   const [tab, setTab] = useState("all");
   const totalSize = items.reduce((n, it) => n + it.file.size, 0);
   const visible = items.filter(TABS.find((t) => t.id === tab).match);
@@ -368,7 +367,8 @@ function UploadArea({
       size += f.size;
       accepted.push(f);
     }
-    setError(problems.join(" · "));
+    if (problems.length)
+      toast.warning("เพิ่มไฟล์ได้ไม่ครบ", { description: problems.join("\n") });
     if (accepted.length) add(accepted);
   };
 
@@ -491,12 +491,6 @@ function UploadArea({
             {items.length} ไฟล์ · {totalPages} หน้า · {formatSize(totalSize)} จาก
             100MB · ลากหรือกดลูกศรเพื่อจัดลำดับหน้า
           </p>
-          {error && (
-            <Alert variant="warning" className="mt-2">
-              <AlertCircle aria-hidden="true" />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
 
           <ol
             className={cn(

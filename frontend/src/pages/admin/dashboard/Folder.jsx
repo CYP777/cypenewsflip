@@ -5,7 +5,7 @@ import { createFolder, deleteFolder, listFolders, listUploads, renameFolder } fr
 import { TabBar } from "@/components/admin/TabBar";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
+import { LoadFailed } from "@/components/admin/LoadFailed";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ACCESS_OPTIONS } from "@/lib/access";
 import { formatDateTime } from "@/lib/date";
@@ -23,6 +23,7 @@ import {
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ListPagination } from "@/components/admin/ListPagination";
 import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, ShareDialog } from "./FileActions";
@@ -103,11 +104,11 @@ export default function Folder() {
 
   useEffect(() => {
     let ignore = false;
+    setFoldersError(false);
     listFolders()
       .then((list) => {
         if (ignore) return;
         setFolders(list);
-        setFoldersError(false);
       })
       .catch(() => !ignore && setFoldersError(true));
     return () => {
@@ -236,10 +237,7 @@ export default function Folder() {
         ) : (
           <>
             {foldersError && (
-              <Alert variant="destructive">
-                <AlertTitle>โหลดโฟลเดอร์ไม่สำเร็จ</AlertTitle>
-                <AlertDescription>กรุณารีเฟรชหน้านี้</AlertDescription>
-              </Alert>
+              <LoadFailed title="โหลดโฟลเดอร์ไม่สำเร็จ" onRetry={refresh} />
             )}
             {folderName ? (
               <div className="flex items-center gap-2">
@@ -409,16 +407,16 @@ function FolderMenu({ folder, onAction }) {
 }
 
 const DIALOG_TEXT = {
-  create: { title: "สร้างโฟลเดอร์", submit: "สร้าง" },
-  rename: { title: "เปลี่ยนชื่อโฟลเดอร์", submit: "บันทึก" },
-  delete: { title: "ลบโฟลเดอร์", submit: "ลบโฟลเดอร์" },
+  create: { title: "สร้างโฟลเดอร์", submit: "สร้าง", done: "สร้างโฟลเดอร์แล้ว" },
+  rename: { title: "เปลี่ยนชื่อโฟลเดอร์", submit: "บันทึก", done: "เปลี่ยนชื่อโฟลเดอร์แล้ว" },
+  delete: { title: "ลบโฟลเดอร์", submit: "ลบโฟลเดอร์", done: "ลบโฟลเดอร์แล้ว" },
 };
 
 function FolderDialog({ mode, folder, onClose, onDone }) {
   const [name, setName] = useState(folder?.name ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { title, submit } = DIALOG_TEXT[mode];
+  const { title, submit, done } = DIALOG_TEXT[mode];
 
   const onSubmit = async (e) => {
     e.preventDefault();
@@ -428,6 +426,7 @@ function FolderDialog({ mode, folder, onClose, onDone }) {
       if (mode === "create") onDone(await createFolder(name));
       else if (mode === "rename") onDone(await renameFolder(folder.id, name));
       else onDone(await deleteFolder(folder.id));
+      toast.success(done, { description: mode === "delete" ? folder.name : name });
     } catch (err) {
       setError(FOLDER_ERRORS[err.message] ?? "ทำรายการไม่สำเร็จ กรุณาลองใหม่");
       setBusy(false);
@@ -473,7 +472,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, error: actionError, move, restore: restoreFile, restrict: restrictFile, download, downloadCover, downloadingId } = useFileActions(onChanged);
+  const { busy, move, restore: restoreFile, restrict: restrictFile, download, downloadCover, downloadingId } = useFileActions(onChanged);
   const [deleting, setDeleting] = useState(null); // ไฟล์ที่กำลังยืนยันการลบ
   const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
   const [sharing, setSharing] = useState(null); // ไฟล์ที่กำลังแชร์
@@ -502,16 +501,8 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
 
   return (
     <div className="mx-auto w-full max-w-7xl">
-      {actionError && (
-        <Alert variant="destructive" className="mb-2">
-          <AlertTitle>{actionError}</AlertTitle>
-        </Alert>
-      )}
       {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>โหลดรายการไฟล์ไม่สำเร็จ</AlertTitle>
-          <AlertDescription>{error.message}</AlertDescription>
-        </Alert>
+        <LoadFailed title="โหลดรายการไฟล์ไม่สำเร็จ" onRetry={onChanged} />
       ) : loading && !data ? (
         <div aria-busy="true" className="flex flex-col gap-2">
           {Array.from({ length: PAGE_SIZE }, (_, i) => (

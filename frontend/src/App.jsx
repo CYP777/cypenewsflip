@@ -13,6 +13,7 @@ import Folder from "./pages/admin/dashboard/Folder.jsx";
 import UserProfile from "./pages/admin/profile/Profile.jsx";
 import Categories from "./pages/admin/categories/Categories.jsx";
 import MemberManagement from "./pages/admin/memberManagement/MemberManagement.jsx";
+import { Toaster } from "./components/ui/toast.jsx";
 import "./App.css";
 
 // เว็บเดิมลิงก์เข้ามาได้ที่ / (ฉบับล่าสุด) หรือ /issues/YYYY-MM-DD (หนังสือพิมพ์รายวัน)
@@ -40,6 +41,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>
+      <Toaster />
     </BrowserRouter>
   );
 }

@@ -434,7 +434,7 @@ export default function Flipbook({
   const replaying = Boolean(device) && loadingKey !== firstLoadingKey;
 
   // ขนาดเล่มคำนวณเองจากพื้นที่จริงของกล่อง: ใหญ่ที่สุดที่ยังเห็นครบทั้งหน้า (หน้าคู่กว้าง 2 หน้า)
-  // มุมกระดาษที่ม้วนตอนพลิกล้นออกนอกกล่องได้ (กล่องไม่ตัดขอบ) จึงไม่ต้องเผื่อที่ว่าง
+  // มุมกระดาษที่ม้วนตอนพลิกล้นออกบน/ล่างของกล่องได้ (กล่องตัดขอบเฉพาะซ้าย/ขวา) จึงไม่ต้องเผื่อที่ว่าง
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const ratio = pages[0].width / pages[0].height;
   const spread = layout === "double" ? 2 : 1;
@@ -732,8 +732,9 @@ export default function Flipbook({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 sm:gap-2">
           <div
             ref={stageRef}
+            // ตัดขอบซ้าย/ขวา: ตอนอยู่หน้าปก/หน้าท้าย เล่มเลื่อนไปครึ่งหน้า หน้าว่างที่คู่กันจึงยื่นเลยกล่อง
             className={cn(
-              "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center bg-muted",
+              "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center overflow-x-clip bg-muted",
               zoomed && "overflow-hidden"
             )}
             // page-flip พลิกหน้าด้วยเมาส์ทุกปุ่ม: ส่งต่อให้เฉพาะปุ่มซ้าย
