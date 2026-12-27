@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { DEFAULT_TOOLBAR_POSITION, isVerticalToolbar } from "@/lib/flipbookTheme";
 import { DEFAULT_DESIGN } from "@/pages/admin/flipbook/design/sections";
 import { getIssuePage } from "@/api";
+import { createFoldPainter } from "@/lib/foldCanvas";
 import { loadImage, loadPage } from "@/lib/pageCrypto";
 
 // ระดับซูมเทียบกับขนาดพอดีจอ (1 = ไม่ซูม แสดงแบบพลิกหน้า)
@@ -46,19 +47,36 @@ function drawWatermark(ctx, w, h, watermark) {
 }
 
 // วาดภาพ + ลายน้ำลง canvas ตามขนาด CSS ที่กำหนด
-// img = { page, shield } จาก fetchImage: shield คือภาพข้ามโดเมน วาดไว้ใต้ภาพหน้า 1 จุดให้ canvas ถูก taint
+// img = { page, blob, shield } จาก fetchImage: shield คือภาพข้ามโดเมน วาดไว้ใต้ภาพหน้า 1 จุดให้ canvas ถูก taint
 // ภาพที่ถอดรหัสแล้วเป็นของโดเมนเราเอง ถ้าไม่ทำ สคริปต์หรือส่วนขยายจะเรียก toDataURL ดึงภาพออกไปได้
-function paint(canvas, { page, shield }, w, h, watermark) {
+// cpu: เก็บ canvas ไว้ฝั่ง CPU สำหรับหน้าที่ lib/foldCanvas.js เอาไปวาดต่อทุกเฟรมตอนพลิก
+function paint(canvas, { page, shield }, w, h, watermark, cpu = false) {
   const dpr = window.devicePixelRatio || 1;
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: cpu });
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (shield) ctx.drawImage(shield, 0, 0, 1, 1);
   ctx.drawImage(page, 0, 0, w, h);
   drawWatermark(ctx, w, h, watermark);
+}
+
+// เงาตรงสันกลางของหน้าคู่ (หน้าคี่ชิดสันทางซ้าย) และกรอบของหน้า วาดลงภาพเลยให้ติดไปกับกระดาษตอนพลิก
+const SPINE_SHADE = [[0, 0.26], [0.015, 0.12], [0.04, 0.05], [0.09, 0]];
+function drawEdges(canvas, w, h, { spine, spineOnLeft, framed }) {
+  const ctx = canvas.getContext("2d"); // paint ตั้งสเกลไว้แล้ว
+  if (spine) {
+    const gradient = spineOnLeft ? ctx.createLinearGradient(0, 0, w, 0) : ctx.createLinearGradient(w, 0, 0, 0);
+    for (const [at, alpha] of SPINE_SHADE) gradient.addColorStop(at, `rgb(0 0 0 / ${alpha})`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, h);
+  }
+  if (framed) {
+    ctx.strokeStyle = "rgb(0 0 0 / 0.5)";
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+  }
 }
 
 // โหลดภาพของหน้าแล้วคืนสถานะ ("idle" เมื่อยังไม่ต้องโหลด)
@@ -98,34 +116,16 @@ const BookContext = createContext(null);
 // เลื่อนเล่มเมื่อกระโดดไปหน้าอื่น (ตอนพลิก เล่มเลื่อนตามกระดาษแทน ดู followFlip)
 const SHIFT_TRANSITION = "transform 300ms ease";
 
-// กระดาษหนึ่งแผ่น: page-flip (ที่ patch ไว้) ใช้ div นอกเป็นกล่องตัดตามรอยพับ แล้วหมุน data-sheet ข้างในกลับ
-// ทุกเฟรมจึงเปลี่ยนแค่ transform ไม่ต้องวาดใหม่ data-shade คือเงาที่รอยพับ (สไตล์ใน index.css)
-// data-sheet ต้องเป็นลูกคนแรก และห้ามใส่ style ที่ React ดูแลเอง เพราะไลบรารีเขียนทับ
-function PageSheet({ ref, children }) {
-  return (
-    <div ref={ref} data-density="soft">
-      <div data-sheet="" className="relative h-full w-full overflow-hidden bg-white">
-        {children}
-        <span data-shade="" className="pointer-events-none absolute top-0 left-0 hidden" aria-hidden="true" />
-      </div>
-    </div>
-  );
-}
-
 // หน้าว่างคู่กับปก/หน้าท้ายในโหมดหน้าคู่ ให้ทุกคู่เป็นหน้าคู่ธรรมดา
 // (showCover ของ page-flip รองรับเฉพาะปกแข็ง: ปกอ่อนพลิกกลับแล้วหน้าเดิมค้างอยู่ใต้ปก)
-// โปร่งใสเสมอ: data-sheet="clear" บอก page-flip (ที่ patch ไว้) ให้ตัดหน้าเดิมที่กำลังถูกเปิดออกตามรอยพับ แทนการบังด้วยหน้านี้
+// โปร่งใสเสมอ: ไม่มี canvas ข้างใน ตอนพลิก lib/foldCanvas.js จึงตัดหน้าเดิมตามรอยพับแทนการบังด้วยหน้านี้
 function BlankPage({ ref }) {
-  return (
-    <div ref={ref} data-density="soft" aria-hidden="true">
-      <div data-sheet="clear" />
-    </div>
-  );
+  return <div ref={ref} data-density="soft" aria-hidden="true" />;
 }
 
 // หน้าหนึ่งของ flipbook: react-pageflip ส่ง ref มาและกำหนดขนาด div ให้เอง
 function BookPage({ page, index, ref }) {
-  const { fetchImage, current, watermark, total, framed, pageW, pageH } = useContext(BookContext);
+  const { fetchImage, current, watermark, total, framed, layout, pageW, pageH } = useContext(BookContext);
   const canvasRef = useRef(null);
   const { status, img } = usePageImage(fetchImage, page.pageNo, "read", Math.abs(index - current) <= PRELOAD_RANGE);
 
@@ -133,14 +133,24 @@ function BookPage({ page, index, ref }) {
   // ถ้ารอวาดตอนหน้าเริ่มโผล่ การวาดจะตรงกับเฟรมแรกของการพลิกแล้วกระตุก
   useEffect(() => {
     if (!img || pageW <= 0) return;
-    paint(canvasRef.current, img, pageW, pageH, watermark);
-    // เบราว์เซอร์เลื่อนการวาดจริงไปจนกว่า canvas จะโผล่ ขอ bitmap เพื่อบังคับให้วาดเสร็จตอนนี้
-    // (getImageData ใช้ไม่ได้ เพราะ shield ทำให้อ่านพิกเซลไม่ได้)
-    createImageBitmap(canvasRef.current).then((bitmap) => bitmap.close(), () => {});
-  }, [img, watermark, pageW, pageH]);
+    // ถอดรหัสภาพนอกเธรดหลักก่อนวาด ถ้าวาดจาก <img> ตรง ๆ จะไปถอดรหัสตอนหน้าเริ่มโผล่ การพลิกจึงสะดุด
+    let cancelled = false;
+    createImageBitmap(img.blob ?? img.page)
+      .catch(() => null)
+      .then((bitmap) => {
+        if (!cancelled) {
+          paint(canvasRef.current, bitmap ? { ...img, page: bitmap } : img, pageW, pageH, watermark, true);
+          drawEdges(canvasRef.current, pageW, pageH, { spineOnLeft: index % 2 === 0, spine: layout === "double", framed });
+        }
+        bitmap?.close();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [img, watermark, pageW, pageH, index, layout, framed]);
 
   return (
-    <PageSheet ref={ref}>
+    <div ref={ref} className="overflow-hidden bg-white" data-density="soft">
       <canvas
         ref={canvasRef}
         role="img"
@@ -148,10 +158,8 @@ function BookPage({ page, index, ref }) {
         draggable={false}
         className="block"
       />
-      <span className="page-spine" aria-hidden="true" />
-      {framed && <span className="pointer-events-none absolute inset-0 border border-black/50" aria-hidden="true" />}
       <StatusText status={status} />
-    </PageSheet>
+    </div>
   );
 }
 
@@ -410,6 +418,8 @@ export default function Flipbook({
   const bookRef = useRef(null);
   const stageRef = useRef(null);
   const bookBoxRef = useRef(null);
+  const foldRef = useRef(null);
+  const [drawFold] = useState(() => createFoldPainter(() => foldRef.current));
   // ลดระดับซูมสูงสุดหรือปิดปุ่มซูมระหว่างที่ซูมอยู่ได้ (หน้าแก้ไข)
   const zoomLevels = design.zoom_button ? ZOOM_LEVELS.filter((z) => z === 1 || z <= design.max_zoom) : [1];
   const level = Math.min(zoomLevel, zoomLevels.length - 1);
@@ -472,7 +482,7 @@ export default function Flipbook({
       if (!cache.current.has(key)) {
         shieldRef.current ??= loadImage(shieldUrl).catch(() => null);
         const p = Promise.all([getPage(issueId, pageNo, size).then(loadPage), shieldRef.current]).then(
-          ([page, shield]) => ({ page, shield })
+          ([page, shield]) => ({ ...page, shield })
         );
         p.catch(() => cache.current.delete(key));
         cache.current.set(key, p);
@@ -495,12 +505,13 @@ export default function Flipbook({
       watermark,
       total: pages.length,
       framed: design.clear_frame,
+      layout,
       miniMap: design.mini_map,
       seeThrough,
       pageW,
       pageH,
     }),
-    [fetchImage, index, watermark, pages.length, design.clear_frame, design.mini_map, seeThrough, pageW, pageH]
+    [fetchImage, index, watermark, pages.length, design.clear_frame, design.mini_map, seeThrough, layout, pageW, pageH]
   );
 
   // children ต้องคงเดิม ถ้าเปลี่ยน react-pageflip จะสร้างหน้าใหม่ทั้งเล่ม
@@ -746,7 +757,6 @@ export default function Flipbook({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 sm:gap-2">
           <div
             ref={stageRef}
-            data-layout={layout}
             // ตัดขอบซ้าย/ขวา: ตอนอยู่หน้าปก/หน้าท้าย เล่มเลื่อนไปครึ่งหน้า หน้าว่างที่คู่กันจึงยื่นเลยกล่อง
             className={cn(
               "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center overflow-x-clip",
@@ -757,7 +767,7 @@ export default function Flipbook({
             onMouseDownCapture={(e) => e.button !== 0 && e.stopPropagation()}
             onContextMenu={openMenu}
           >
-            <div ref={bookBoxRef} className={cn("flex-none", zoomed && seeThrough && "invisible")} style={bookStyle}>
+            <div ref={bookBoxRef} className={cn("relative flex-none", zoomed && seeThrough && "invisible")} style={bookStyle}>
               {pageW > 0 && (
                 <HTMLFlipBook
                   key={layout}
@@ -776,6 +786,7 @@ export default function Flipbook({
                   maxShadowOpacity={0.4}
                   showPageCorners={false}
                   verticalFold
+                  drawFold={drawFold}
                   flippingTime={1100}
                   mobileScrollSupport={false}
                   onChangeState={(e) => e.data !== "read" && followFlip()}
@@ -784,6 +795,7 @@ export default function Flipbook({
                   {bookPages}
                 </HTMLFlipBook>
               )}
+              <canvas ref={foldRef} className="pointer-events-none absolute left-0 z-10 hidden max-w-none" aria-hidden="true" />
             </div>
             {zoomed && pages[index] && <ZoomView page={pages[index]} scale={zoomLevels[level]} />}
             {zoomed && design.toolbar_zoom && (

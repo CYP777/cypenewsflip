@@ -29,9 +29,9 @@ export async function loadImage(url) {
   return img;
 }
 
-// { url, key } จาก API -> ภาพพร้อมวาด (ไม่มี key = ไฟล์ไม่ได้เข้ารหัส)
+// { url, key } จาก API -> { page, blob } ภาพพร้อมวาด (ไม่มี key = ไฟล์ไม่ได้เข้ารหัส และไม่มี blob)
 export async function loadPage({ url, key }) {
-  if (!key) return loadImage(url);
+  if (!key) return { page: await loadImage(url), blob: null };
 
   const { privateKey } = await getSession();
   const [res, aesKey] = await Promise.all([
@@ -53,9 +53,10 @@ export async function loadPage({ url, key }) {
     aesKey,
     data.subarray(IV_BYTES)
   );
-  const blobUrl = URL.createObjectURL(new Blob([plain], { type: "image/webp" }));
+  const blob = new Blob([plain], { type: "image/webp" });
+  const blobUrl = URL.createObjectURL(blob);
   try {
-    return await loadImage(blobUrl);
+    return { page: await loadImage(blobUrl), blob };
   } finally {
     URL.revokeObjectURL(blobUrl);
   }
