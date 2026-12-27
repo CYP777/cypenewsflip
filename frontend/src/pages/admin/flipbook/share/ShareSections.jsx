@@ -94,7 +94,7 @@ export function SocialSection({ link }) {
 
 export function EmbedSection({ embedUrl }) {
   const code = embedUrl
-    ? `<iframe src="${embedUrl}" width="100%" height="600" style="border:0" allowfullscreen></iframe>`
+    ? `<iframe src="${embedUrl}" width="100%" height="600" style="border:0" allow="clipboard-write; web-share" allowfullscreen></iframe>`
     : "";
 
   return (

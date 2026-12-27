@@ -28,7 +28,7 @@
     <label><span><input name="deny" type="checkbox" /> ไม่ส่ง token</span></label>
     <button>เปิด</button>
   </form>
-  <iframe id="frame" title="Flipbook" allowfullscreen></iframe>
+  <iframe id="frame" title="Flipbook" allow="clipboard-write; web-share" allowfullscreen></iframe>
   <pre id="log"></pre>
   <script>
     const FLIPBOOK_URL = "__FLIPBOOK_URL__";
@@ -56,7 +56,7 @@
       if (form.elements.deny.checked) return log("(ไม่ส่ง token)");
       const q = new URLSearchParams({ doc: val("tokenDoc") || val("doc"), name: val("name"), ttl: val("ttl"), wm: val("wm") });
       const token = await fetch(`/token?${q}`).then((r) => r.text());
-      e.source.postMessage({ type: "flipbook:token", token }, ORIGIN);
+      e.source.postMessage({ type: "flipbook:token", token, shareUrl: location.href }, ORIGIN);
       log(`-> flipbook:token (doc=${q.get("doc")}, wm=${q.get("wm")}, ttl=${q.get("ttl")}s)`);
     });
 
