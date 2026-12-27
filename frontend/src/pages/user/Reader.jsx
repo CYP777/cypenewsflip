@@ -4,6 +4,7 @@ import Flipbook from "@/components/Flipbook";
 import { ErrorMessage, Loading } from "@/components/Status";
 import { getIssuePages } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
+import { embedShareUrl, needsParentToken } from "@/lib/embed";
 import { issueLabel } from "@/lib/issue";
 import PasswordForm from "./PasswordForm";
 
@@ -13,7 +14,7 @@ import PasswordForm from "./PasswordForm";
 function Reader({ embed = false }) {
   const { id } = useParams();
   const [unlocks, setUnlocks] = useState(0); // เพิ่มเมื่อใส่รหัสผ่านถูก เพื่อโหลดใหม่
-  const { data: issue, error } = useFetch(`${id}#${unlocks}`, () => getIssuePages(id));
+  const { data: issue, error, retry } = useFetch(`${id}#${unlocks}`, () => getIssuePages(id));
   const title = issue ? issueLabel(issue) : null;
   const navigate = useNavigate();
   const slug = issue?.slug;
@@ -27,14 +28,17 @@ function Reader({ embed = false }) {
   }, [title]);
 
   if (error?.message === "password_required") return <PasswordForm key={id} id={id} onUnlocked={() => setUnlocks((n) => n + 1)} />;
-  if (error) return <ErrorMessage error={error} notFound="ไม่พบเอกสารนี้" />;
+  if (error) return <ErrorMessage error={error} notFound="ไม่พบเอกสารนี้" onRetry={retry} />;
   if (!issue) return <Loading />;
+
+  // ฝังในเว็บอื่น: ผู้อ่านเปิดได้เฉพาะในเว็บนั้น จึงแชร์ลิงก์ของเว็บนั้น (ไม่ได้ส่งมา = ปิดปุ่มแชร์)
+  const shareUrl = needsParentToken ? embedShareUrl() : `${location.origin}/issues/${issue.slug}`;
 
   return (
     <main className={embed ? "flex h-dvh flex-col" : "flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1"}>
       {embed ? <h1 className="sr-only">{title}</h1> : <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">{title}</h1>}
       <div className="min-h-0 flex-1">
-        <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} watermarkMode={issue.watermark} toolbarPosition={issue.toolbarPosition} design={issue.design} shareUrl={`${location.origin}/issues/${issue.slug}`} />
+        <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} watermarkMode={issue.watermark} toolbarPosition={issue.toolbarPosition} design={issue.design} shareUrl={shareUrl} />
       </div>
     </main>
   );

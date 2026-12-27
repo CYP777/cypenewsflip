@@ -8,8 +8,10 @@
 คัดลอกโค้ดจากแผง "แชร์" ในหน้าสร้าง Flipbook หรือเขียนเอง:
 
 ```html
-<iframe id="flipbook" src="https://<โดเมน flipbook>/embed/<slug>" width="100%" height="600" style="border:0" allowfullscreen></iframe>
+<iframe id="flipbook" src="https://<โดเมน flipbook>/embed/<slug>" width="100%" height="600" style="border:0" allow="clipboard-write; web-share" allowfullscreen></iframe>
 ```
+
+`allow` ทำให้ปุ่มแชร์คัดลอกลิงก์และเปิดเมนูแชร์ของมือถือจากใน iframe ได้
 
 `slug` คือวันที่สำหรับหนังสือพิมพ์รายวัน (`2026-12-17`) หรือ code ของเอกสารอื่น (`magazine-0001`)
 
@@ -62,10 +64,26 @@ addEventListener("message", async (e) => {
   if (e.origin !== FLIPBOOK_ORIGIN) return;
   if (e.data?.type === "flipbook:ready" || e.data?.type === "flipbook:token_expired") {
     const token = await fetch("/api/flipbook-token?doc=2026-12-17").then((r) => r.text()); // endpoint ของคุณเอง
-    e.source.postMessage({ type: "flipbook:token", token }, FLIPBOOK_ORIGIN);
+    e.source.postMessage({ type: "flipbook:token", token, shareUrl: location.href }, FLIPBOOK_ORIGIN);
   }
 });
 ```
+
+`shareUrl` (ไม่บังคับ): ลิงก์หน้าอ่านเอกสารนี้ในเว็บของคุณ ใช้กับปุ่มแชร์ใน Flipbook ต้องเป็น URL เต็มใน origin เดียวกับหน้าที่ฝัง ส่งทุกครั้งพร้อม token
+ถ้าไม่ส่ง ปุ่มแชร์จะกดไม่ได้
+
+## 4. ขอรายการเอกสาร (ไม่บังคับ ฝั่งเซิร์ฟเวอร์ของคุณเท่านั้น)
+
+`GET https://<โดเมน API flipbook>/api/issues/catalog?month=2026-12&category=...&limit=100` (ทุกตัวกรองไม่บังคับ) เรียงใหม่สุดก่อน
+
+ส่ง `Authorization: Bearer <token>` เป็น JWT แบบเดียวกับข้อ 2 แต่มีแค่ `scope: "catalog"` กับ `exp`
+token นี้เปิดอ่านหน้าเอกสารไม่ได้ และห้ามส่งไปที่ browser
+
+```json
+[{ "slug": "2026-12-17", "issueDate": "2026-12-17", "issueTitle": null, "category": null, "pageCount": 16, "coverThumbUrl": "https://..." }]
+```
+
+`coverThumbUrl` หมดอายุใน 5 นาที อย่าเก็บไว้ใช้ซ้ำ
 
 ## ฝั่ง Flipbook ต้องตั้งค่า
 

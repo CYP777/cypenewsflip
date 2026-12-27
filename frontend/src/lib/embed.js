@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 // จึงขอ token ที่เซิร์ฟเวอร์ของเว็บแม่เซ็นเอง (JWT HS256, ดู docs/embed.md) ผ่าน postMessage:
 //   iframe -> แม่  { type: "flipbook:ready" }          เมื่อโหลดเสร็จ
 //   iframe -> แม่  { type: "flipbook:token_expired" }  เมื่อ API ตอบ 401
-//   แม่ -> iframe  { type: "flipbook:token", token }
+//   แม่ -> iframe  { type: "flipbook:token", token, shareUrl? }  shareUrl = หน้าอ่านเอกสารนี้ในเว็บแม่ ใช้กับปุ่มแชร์
 // รับเฉพาะข้อความจาก origin ใน VITE_EMBED_ORIGINS (คั่นด้วย ,)
 const ORIGINS = (import.meta.env.VITE_EMBED_ORIGINS ?? "")
   .split(",")
@@ -17,10 +17,16 @@ export const needsParentToken = isFramed && ORIGINS.length > 0;
 
 const REFRESH_TIMEOUT_MS = 15_000;
 let token = null;
+let shareUrl = null;
 const listeners = new Set(); // เรียกทุกครั้งที่ได้ token ใหม่
 let refreshing = null;
 
 export const embedToken = () => token;
+// ลิงก์สำหรับปุ่มแชร์ (null = เว็บแม่ไม่ได้ส่งมา)
+export const embedShareUrl = () => shareUrl;
+
+// รับเฉพาะลิงก์ในเว็บแม่เอง
+const ownUrl = (url, origin) => (typeof url === "string" && URL.canParse(url) && new URL(url).origin === origin ? url : null);
 
 // ส่งไปทุก origin ที่อนุญาต เบราว์เซอร์จะส่งถึงเฉพาะ origin ที่ตรงกับเว็บแม่จริง
 function notifyParent(type) {
@@ -30,9 +36,10 @@ function notifyParent(type) {
 if (needsParentToken) {
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || !ORIGINS.includes(e.origin)) return;
-    const { type, token: t } = e.data ?? {};
+    const { type, token: t, shareUrl: url } = e.data ?? {};
     if (type !== "flipbook:token" || typeof t !== "string" || !t) return;
     token = t;
+    shareUrl = ownUrl(url, e.origin);
     for (const fn of listeners) fn(t);
   });
 }

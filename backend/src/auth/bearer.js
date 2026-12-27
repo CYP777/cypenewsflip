@@ -32,8 +32,8 @@ const parse = (part) => {
   }
 };
 
-// คืน { sub, name, doc, wm } ถ้า token ถูกต้องและยังไม่หมดอายุ ไม่อย่างนั้น null
-export function verifyEmbedToken(token, now = Math.floor(Date.now() / 1000)) {
+// คืน claims ถ้าลายเซ็นถูกต้องและยังไม่หมดอายุ ไม่อย่างนั้น null
+function verifyClaims(token, now) {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [h, p, sig] = parts;
@@ -49,6 +49,19 @@ export function verifyEmbedToken(token, now = Math.floor(Date.now() / 1000)) {
   const c = parse(p);
   if (!c || typeof c !== "object") return null;
   if (!Number.isInteger(c.exp) || c.exp + CLOCK_SKEW_S <= now || c.exp > now + MAX_TTL_S + CLOCK_SKEW_S) return null;
+  return c;
+}
+
+const nowS = () => Math.floor(Date.now() / 1000);
+
+// token ที่เซิร์ฟเวอร์ของเว็บแม่ใช้ขอรายการเอกสาร (scope: "catalog") อ่านหน้าเอกสารไม่ได้ เพราะไม่มี sub/doc
+// ผู้อ่านไม่มี token นี้ และ token ของผู้อ่านใช้แทนไม่ได้
+export const verifyCatalogToken = (token, now = nowS()) => verifyClaims(token, now)?.scope === "catalog";
+
+// คืน { sub, name, doc, wm } ถ้า token ของผู้อ่านใช้ได้ ไม่อย่างนั้น null
+export function verifyEmbedToken(token, now = nowS()) {
+  const c = verifyClaims(token, now);
+  if (!c || c.scope !== undefined) return null;
   if (typeof c.sub !== "string" || !c.sub || c.sub.length > 200) return null;
   if (typeof c.doc !== "string" || !c.doc || c.doc.length > 100) return null;
   const name = typeof c.name === "string" && c.name.trim() ? c.name.trim().slice(0, 100) : null;

@@ -22,7 +22,7 @@ export default function Archive() {
     setParams(p);
   };
   const setMonth = (m) => setFilter({ month: m });
-  const { data: issues, error } = useFetch(`${month}:${category ?? ""}`, () => listIssues(month, category));
+  const { data: issues, error, retry } = useFetch(`${month}:${category ?? ""}`, () => listIssues(month, category));
   const { data: categories } = useFetch("categories", listCategories);
   const categoryItems = [ALL, ...(categories ?? []).map((c) => ({ label: c, value: c }))];
 
@@ -72,7 +72,7 @@ export default function Archive() {
       </div>
 
       {error ? (
-        <ErrorMessage error={error} />
+        <ErrorMessage error={error} onRetry={retry} />
       ) : !issues ? (
         <Loading />
       ) : issues.length === 0 ? (
