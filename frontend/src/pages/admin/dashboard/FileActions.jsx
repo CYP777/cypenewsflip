@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { toast } from "@/components/ui/toast";
 import { ACCESS_OPTIONS } from "@/lib/access";
 import { editPath, isOwnUpload, issueLabel } from "@/lib/issue";
 import SharePanel from "../flipbook/share/SharePanel";
@@ -59,6 +60,7 @@ export function DeleteFileDialog({ upload, onClose, onDeleted }) {
     setError("");
     try {
       await deleteUpload(upload.id);
+      toast.success("ย้ายไฟล์ไปถังขยะแล้ว", { description: issueLabel(upload) });
       onDeleted();
     } catch (err) {
       setError(`ลบไฟล์ไม่สำเร็จ ${fileErrorText(err)}`);

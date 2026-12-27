@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
 import { createCategory, deleteCategory, listFlipbookCategories } from "@/api";
+import { LoadFailed } from "@/components/admin/LoadFailed";
 import SettingsLayout from "@/components/layouts/SettingsLayout";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } fr
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
 import { useCopy } from "@/hooks/use-copy";
 import { useFetch } from "@/hooks/use-fetch";
 
@@ -31,12 +33,7 @@ export default function Categories() {
       <AddForm onAdded={refresh} />
 
       {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>โหลดหมวดหมู่ไม่สำเร็จ</AlertTitle>
-          <AlertDescription>
-            <Button variant="outline" size="sm" onClick={refresh}>ลองใหม่</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadFailed title="โหลดหมวดหมู่ไม่สำเร็จ" onRetry={refresh} />
       ) : (
         <section aria-label="หมวดหมู่ทั้งหมด" aria-busy={!categories} className="glass overflow-x-auto rounded-2xl">
           {!categories ? (
@@ -122,6 +119,7 @@ function AddForm({ onAdded }) {
     setError("");
     try {
       await createCategory({ name, code });
+      toast.success("เพิ่มหมวดหมู่แล้ว", { description: name });
       setName("");
       setCode("");
       onAdded();
@@ -179,6 +177,7 @@ function DeleteDialog({ category, onClose, onDeleted }) {
     setError("");
     try {
       await deleteCategory(category.id, { force: inUse });
+      toast.success("ลบหมวดหมู่แล้ว", { description: category.name });
       onDeleted();
     } catch (err) {
       // มีเอกสารเพิ่มเข้ามาหลังโหลดรายการ: เปลี่ยนเป็นคำเตือนให้ยืนยันอีกครั้ง

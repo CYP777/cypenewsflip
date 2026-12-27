@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 import { getUpload, reorderUploadPages } from "@/api";
+import { LoadFailed } from "@/components/admin/LoadFailed";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "@/components/ui/toast";
 import { useFetch } from "@/hooks/use-fetch";
 import { issueLabel } from "@/lib/issue";
 import { cn } from "@/lib/utils";
@@ -17,7 +19,7 @@ const ERRORS = {
 };
 
 export default function PageOrderDialog({ upload, onClose, onSaved }) {
-  const { data, error: loadError } = useFetch(upload.id, () => getUpload(upload.id));
+  const { data, error: loadError, retry } = useFetch(upload.id, () => getUpload(upload.id));
   const [reordered, setReordered] = useState(null); // null = ยังไม่ได้ขยับ
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,6 +40,7 @@ export default function PageOrderDialog({ upload, onClose, onSaved }) {
     setError("");
     try {
       await reorderUploadPages(upload.id, pages.map((p) => p.sourceNo));
+      toast.success("บันทึกลำดับหน้าแล้ว", { description: issueLabel(upload) });
       onSaved();
     } catch (e) {
       setError(ERRORS[e.message] ?? "บันทึกไม่สำเร็จ กรุณาลองใหม่");
@@ -58,7 +61,7 @@ export default function PageOrderDialog({ upload, onClose, onSaved }) {
         <DialogDescription>ลากภาพหรือกดลูกศรเพื่อย้ายหน้า หน้าแรกจะเป็นหน้าปก</DialogDescription>
 
         {loadError ? (
-          <p role="alert" className="text-destructive">โหลดหน้าไม่สำเร็จ กรุณาปิดแล้วลองใหม่</p>
+          <LoadFailed title="โหลดหน้าไม่สำเร็จ" onRetry={retry} />
         ) : !data ? (
           <Loader2 className="mx-auto my-12 animate-spin text-brand" aria-label="กำลังโหลด" />
         ) : (

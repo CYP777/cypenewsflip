@@ -14,9 +14,11 @@ import { ROLE_LABELS, fullNameOf, initialOf } from "@/lib/member";
 import bannerUrl from "@/assets/profile-banner.svg";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { LoadFailed } from "@/components/admin/LoadFailed";
 import { TabBar } from "@/components/admin/TabBar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { toast } from "@/components/ui/toast";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 const TABS = [
@@ -54,18 +56,17 @@ async function toAvatar(file) {
 function ProfilePreview({ profile, onAvatarSaved, disabled }) {
   const fullName = fullNameOf(profile);
   const initial = initialOf(profile);
-  const [avatarError, setAvatarError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
 
   const removeAvatar = async () => {
-    setAvatarError("");
     setBusy(true);
     try {
       await deleteMyAvatar();
       onAvatarSaved(null);
+      toast.success("ลบรูปโปรไฟล์แล้ว");
     } catch {
-      setAvatarError("ลบรูปไม่สำเร็จ กรุณาลองใหม่");
+      toast.error("ลบรูปไม่สำเร็จ", { description: "กรุณาลองใหม่" });
     } finally {
       setBusy(false);
     }
@@ -75,16 +76,16 @@ function ProfilePreview({ profile, onAvatarSaved, disabled }) {
     const file = e.target.files[0];
     e.target.value = ""; // ให้เลือกไฟล์เดิมซ้ำได้
     if (!file) return;
-    if (!AVATAR_TYPES.includes(file.type)) return setAvatarError("รองรับเฉพาะไฟล์ JPG, PNG และ WebP");
-    setAvatarError("");
+    if (!AVATAR_TYPES.includes(file.type)) return toast.error("รองรับเฉพาะไฟล์ JPG, PNG และ WebP");
     setBusy(true);
     try {
       const blob = await toAvatar(file).catch(() => null);
-      if (!blob) return setAvatarError("เปิดไฟล์รูปนี้ไม่ได้ กรุณาเลือกรูปอื่น");
+      if (!blob) return toast.error("เปิดไฟล์รูปนี้ไม่ได้", { description: "กรุณาเลือกรูปอื่น" });
       const { avatarUrl } = await updateMyAvatar(blob);
       onAvatarSaved(avatarUrl);
+      toast.success("บันทึกรูปโปรไฟล์แล้ว");
     } catch {
-      setAvatarError("บันทึกรูปไม่สำเร็จ กรุณาลองใหม่");
+      toast.error("บันทึกรูปไม่สำเร็จ", { description: "กรุณาลองใหม่" });
     } finally {
       setBusy(false);
     }
@@ -146,7 +147,6 @@ function ProfilePreview({ profile, onAvatarSaved, disabled }) {
         ) : (
           <button type="button" aria-label="เพิ่มรูปโปรไฟล์" onClick={openPicker} {...avatarButton} />
         )}
-        {avatarError && <FieldError>{avatarError}</FieldError>}
         <div className="w-full wrap-break-word">
           <p className="text-lg font-semibold">{fullName || "ยังไม่ได้ระบุชื่อ"}</p>
           <p className="text-sm text-muted-foreground">
@@ -187,24 +187,22 @@ function BasicInfoSection() {
   const [profile, setProfile] = useState(() => toForm({}));
   const [status, setStatus] = useState("loading"); // loading | ready | saving | error (โหลดไม่สำเร็จ)
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let ignore = false;
+    setStatus("loading");
     getMe()
       .then((me) => {
         if (ignore) return;
         setProfile(toForm(me));
         setStatus("ready");
       })
-      .catch(() => {
-        if (ignore) return;
-        setStatus("error");
-        setError("โหลดข้อมูลโปรไฟล์ไม่สำเร็จ กรุณารีเฟรชหน้านี้");
-      });
+      .catch(() => !ignore && setStatus("error"));
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [attempt]);
 
   const onChange = (e) => {
     const { name, value } = e.target;
@@ -222,12 +220,16 @@ function BasicInfoSection() {
     try {
       const { firstName, lastName, userName } = profile;
       setProfile(toForm(await updateMe({ firstName, lastName, userName })));
+      toast.success("บันทึกโปรไฟล์แล้ว");
     } catch (err) {
       setError(SAVE_ERRORS[err.message] ?? "บันทึกไม่สำเร็จ กรุณาลองใหม่");
     } finally {
       setStatus("ready");
     }
   };
+
+  if (status === "error")
+    return <LoadFailed title="โหลดข้อมูลโปรไฟล์ไม่สำเร็จ" onRetry={() => setAttempt((n) => n + 1)} />;
 
   return (
     <section className="grid gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">

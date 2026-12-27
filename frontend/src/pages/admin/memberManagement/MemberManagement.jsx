@@ -4,13 +4,14 @@ import { listMembers, updateMember } from "@/api";
 import SettingsLayout from "@/components/layouts/SettingsLayout";
 import { ListPagination } from "@/components/admin/ListPagination";
 import { TabBar } from "@/components/admin/TabBar";
-import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
+import { LoadFailed } from "@/components/admin/LoadFailed";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
 import { ROLE_LABELS, fullNameOf, initialOf } from "@/lib/member";
 
 const PAGE_SIZE = 10;
@@ -76,7 +77,6 @@ function MemberList({ suspendedOnly = false }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [savingId, setSavingId] = useState(null);
-  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -117,13 +117,13 @@ function MemberList({ suspendedOnly = false }) {
     setPage(1);
   };
 
-  const save = async (id, changes) => {
-    setSavingId(id);
-    setSaveError("");
+  const save = async (member, changes) => {
+    setSavingId(member.id);
     try {
-      await updateMember(id, changes);
+      await updateMember(member.id, changes);
+      toast.success("บันทึกข้อมูลสมาชิกแล้ว", { description: fullNameOf(member) || member.email });
     } catch (e) {
-      setSaveError(UPDATE_ERRORS[e.message] ?? "บันทึกไม่สำเร็จ กรุณาลองใหม่");
+      toast.error("บันทึกข้อมูลสมาชิกไม่สำเร็จ", { description: UPDATE_ERRORS[e.message] ?? "กรุณาลองใหม่" });
     } finally {
       setSavingId(null);
       setRefreshKey((k) => k + 1); // จำนวนในแท็บและแถวที่ไม่ตรงตัวกรองแล้วต้องอัปเดตด้วย
@@ -166,17 +166,12 @@ function MemberList({ suspendedOnly = false }) {
         </div>
       </div>
 
-      {saveError && (
-        <Alert variant="destructive">
-          <AlertTitle>{saveError}</AlertTitle>
-        </Alert>
-      )}
-
       {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>โหลดรายชื่อสมาชิกไม่สำเร็จ</AlertTitle>
-          <AlertDescription>{LOAD_ERRORS[error.message] ?? "กรุณาลองใหม่"}</AlertDescription>
-        </Alert>
+        <LoadFailed
+          title="โหลดรายชื่อสมาชิกไม่สำเร็จ"
+          description={LOAD_ERRORS[error.message]}
+          onRetry={LOAD_ERRORS[error.message] ? undefined : () => setRefreshKey((k) => k + 1)}
+        />
       ) : (
         <section
           {...(!suspendedOnly && { id: `panel-${status}`, role: "tabpanel", "aria-labelledby": `tab-${status}` })}
@@ -208,7 +203,7 @@ function MemberList({ suspendedOnly = false }) {
                     key={m.id}
                     member={m}
                     disabled={savingId !== null}
-                    onUpdate={(changes) => save(m.id, changes)}
+                    onUpdate={(changes) => save(m, changes)}
                   />
                 ))}
               </tbody>
