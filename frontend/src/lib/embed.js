@@ -14,6 +14,9 @@ const ORIGINS = (import.meta.env.VITE_EMBED_ORIGINS ?? "")
 export const isFramed = window.self !== window.top;
 // ถูกฝังในเว็บที่อนุญาต: ต้องรอ token จากเว็บแม่
 export const needsParentToken = isFramed && ORIGINS.length > 0;
+// /embed/<slug>?bg=transparent: ให้เห็นพื้นหลังของเว็บแม่รอบเล่ม อ่านครั้งเดียวตอนโหลด เพราะ URL อาจถูกเปลี่ยนเป็น slug หลัก
+export const transparentEmbed = isFramed && new URLSearchParams(location.search).get("bg") === "transparent";
+if (transparentEmbed) document.body.style.background = "transparent";
 
 const REFRESH_TIMEOUT_MS = 15_000;
 let token = null;
