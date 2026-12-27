@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
 import { signPage } from '../pageCrypto.js';
+import { isCoverSize, webCover } from '../cover.js';
 import { createGrant, hasAccess, PASSWORD_MAX, verifyPassword } from '../issuePassword.js';
 import { bearerToken, verifyCatalogToken } from '../auth/bearer.js';
 import { requireMember } from '../middleware/requireMember.js';
@@ -92,6 +93,25 @@ const requireCatalogToken = (req, res, next) => {
 router.get("/", requireMember, noEmbed, listIssues);
 // GET /api/issues/catalog  รายการเดียวกัน สำหรับเซิร์ฟเวอร์ของเว็บแม่ (docs/embed.md)
 router.get("/catalog", requireCatalogToken, listIssues);
+
+// GET /api/issues/:id/cover?size=large|small  ปกคมชัดสำหรับเซิร์ฟเวอร์ของเว็บแม่ (docs/embed.md)
+router.get("/:id/cover", requireCatalogToken, async (req, res, next) => {
+  try {
+    const size = req.query.size ?? "large";
+    if (!isCoverSize(size)) return res.status(400).json({ error: "invalid_size" });
+    const key = issueKey(req.params.id);
+    const issue = key && (await Issue.findOne({ ...key, ...visible() }, { pages: { $slice: 1 }, encKey: 1, passwordHash: 1 }).lean());
+    // ขนาดนี้อ่านเนื้อหาหน้าแรกได้ เอกสารที่มีรหัสผ่านจึงมีแค่ coverThumbUrl
+    const zoom = issue?.pages?.[0]?.images.zoom;
+    if (!zoom || issue.passwordHash) return res.status(404).json({ error: "not_found" });
+
+    const cover = await webCover(zoom, issue.encKey, size);
+    res.set("Cache-Control", "private, no-store").type("webp").send(cover);
+  }
+  catch (e) {
+    next(e);
+  }
+});
 
 // GET /api/issues/categories  หมวดหมู่ที่มีเอกสารเผยแพร่อยู่
 router.get("/categories", requireMember, noEmbed, async (_req, res, next) => {
