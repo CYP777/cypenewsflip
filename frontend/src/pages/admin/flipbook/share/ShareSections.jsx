@@ -7,7 +7,8 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Textarea } from "@/components/ui/textarea";
-import { Facebook, X } from "@thesvg/react";
+import Facebook from "@thesvg/react/facebook";
+import X from "@thesvg/react/x";
 import { useCopy } from "@/hooks/use-copy";
 import { cn } from "@/lib/utils";
 
