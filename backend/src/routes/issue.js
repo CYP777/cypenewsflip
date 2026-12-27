@@ -4,6 +4,7 @@ import { Issue } from '../models/index.js';
 import { signGet } from '../r2.js';
 import { signPage } from '../pageCrypto.js';
 import { createGrant, hasAccess, PASSWORD_MAX, verifyPassword } from '../issuePassword.js';
+import { bearerToken, verifyCatalogToken } from '../auth/bearer.js';
 import { requireMember } from '../middleware/requireMember.js';
 import { rateLimitPerMember } from '../middleware/rateLimit.js';
 
@@ -60,8 +61,7 @@ const toListItem = async (it) => ({
   coverThumbUrl: await signGet(it.cover.thumb, SIGNED_URL_TTL),
 });
 
-// GET /api/issues?month=2026-11&category=...&limit=100
-router.get("/", requireMember, noEmbed, async (req, res, next) => {
+const listIssues = async (req, res, next) => {
   try {
     const filter = visible();
     const { month, category } = req.query;
@@ -81,7 +81,17 @@ router.get("/", requireMember, noEmbed, async (req, res, next) => {
   catch (e) {
     next(e);
   }
-});
+};
+const requireCatalogToken = (req, res, next) => {
+  const token = bearerToken(req);
+  if (!token || !verifyCatalogToken(token)) return res.status(401).json({ error: "invalid_token" });
+  next();
+};
+
+// GET /api/issues?month=2026-11&category=...&limit=100
+router.get("/", requireMember, noEmbed, listIssues);
+// GET /api/issues/catalog  รายการเดียวกัน สำหรับเซิร์ฟเวอร์ของเว็บแม่ (docs/embed.md)
+router.get("/catalog", requireCatalogToken, listIssues);
 
 // GET /api/issues/categories  หมวดหมู่ที่มีเอกสารเผยแพร่อยู่
 router.get("/categories", requireMember, noEmbed, async (_req, res, next) => {

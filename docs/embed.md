@@ -72,6 +72,19 @@ addEventListener("message", async (e) => {
 `shareUrl` (ไม่บังคับ): ลิงก์หน้าอ่านเอกสารนี้ในเว็บของคุณ ใช้กับปุ่มแชร์ใน Flipbook ต้องเป็น URL เต็มใน origin เดียวกับหน้าที่ฝัง ส่งทุกครั้งพร้อม token
 ถ้าไม่ส่ง ปุ่มแชร์จะกดไม่ได้
 
+## 4. ขอรายการเอกสาร (ไม่บังคับ ฝั่งเซิร์ฟเวอร์ของคุณเท่านั้น)
+
+`GET https://<โดเมน API flipbook>/api/issues/catalog?month=2026-12&category=...&limit=100` (ทุกตัวกรองไม่บังคับ) เรียงใหม่สุดก่อน
+
+ส่ง `Authorization: Bearer <token>` เป็น JWT แบบเดียวกับข้อ 2 แต่มีแค่ `scope: "catalog"` กับ `exp`
+token นี้เปิดอ่านหน้าเอกสารไม่ได้ และห้ามส่งไปที่ browser
+
+```json
+[{ "slug": "2026-12-17", "issueDate": "2026-12-17", "issueTitle": null, "category": null, "pageCount": 16, "coverThumbUrl": "https://..." }]
+```
+
+`coverThumbUrl` หมดอายุใน 5 นาที อย่าเก็บไว้ใช้ซ้ำ
+
 ## ฝั่ง Flipbook ต้องตั้งค่า
 
 - เว็บคุณต้องเป็น HTTPS (หรือ `localhost` ตอนพัฒนา) ไม่อย่างนั้นเบราว์เซอร์ไม่ให้ iframe ถอดรหัสภาพหน้า
