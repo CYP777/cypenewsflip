@@ -12,7 +12,7 @@ function loadPdfjs() {
 
 const THUMB_WIDTH = 96;
 
-// เปิด PDF จาก Blob/File ผู้เรียกต้อง doc.destroy() เอง
+// เปิด PDF จาก Blob/File ผู้เรียกต้อง doc.loadingTask.destroy() เอง
 export async function openPdf(file) {
   const pdfjs = await loadPdfjs();
   return pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -47,6 +47,6 @@ export async function inspectPdf(file) {
     }
     return { pages: doc.numPages, thumb };
   } finally {
-    doc.destroy();
+    doc.loadingTask.destroy();
   }
 }
