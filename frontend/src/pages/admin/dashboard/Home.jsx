@@ -13,7 +13,7 @@ import { useFetch } from "@/hooks/use-fetch";
 import { formatDateTime } from "@/lib/date";
 import { issueLabel } from "@/lib/issue";
 import { GoogleDrive } from "@dev.icons/react";
-import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, ShareDialog } from "./FileActions";
+import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, FileNotes, ScheduleDialog, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
 import { useFileActions } from "./useFileActions";
 import { useIngest } from "./useIngest";
@@ -86,8 +86,8 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, move, restrict, download, downloadCover, downloadingId } = useFileActions(onChanged);
-  const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "delete", file }
+  const { busy, move, restrict, reprocess, download, downloadCover, downloadingId } = useFileActions(onChanged);
+  const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "schedule" | "delete", file }
   const closeDialog = () => setDialog(null);
   const closeAndRefresh = () => {
     setDialog(null);
@@ -141,6 +141,15 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
           {data.items.map((u) => {
             const editable = u.upload ?? (u.fromDrive ? u : null);
             const own = u.upload?.own ? u.upload : null; // ดาวน์โหลดและลบได้เฉพาะไฟล์ของตัวเอง
+            const file = {
+              ...(editable ?? { ...u, own: false }),
+              issueId: u.id,
+              issueStatus: u.status,
+              status: u.upload?.status ?? "done", // สถานะการประมวลผล (ฉบับจาก Drive มีฉบับแล้ว = เสร็จแล้ว)
+              publishAt: u.publishAt,
+              reprocessPending: u.reprocessPending,
+              folderId: u.folderId,
+            };
             return (
               <Card key={u.id} className="relative flex-row items-center gap-4 px-4 transition-colors hover:bg-brand/5 has-[>img:first-child]:pt-(--card-spacing) *:[img:first-child]:rounded-sm">
                 {u.coverThumbUrl ? (
@@ -169,6 +178,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
                   </CardTitle>
                   <CardDescription>แก้ไขล่าสุดเมื่อ {formatDateTime(u.updatedAt)}</CardDescription>
                   <AccessBadge status={u.status} access={u.access} />
+                  <FileNotes file={file} />
                   {u.lastError && (
                     <CardDescription className="text-destructive">{u.lastError}</CardDescription>
                   )}
@@ -194,11 +204,13 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
                     </Button>
                     <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
                     <FileMenu
-                      upload={{ ...(editable ?? { ...u, own: false }), issueId: u.id, issueStatus: u.status, folderId: u.folderId }}
+                      upload={file}
                       folders={folders ?? []}
                       disabled={busy}
                       onMove={move}
                       onRestrict={restrict}
+                      onSchedule={(target) => setDialog({ type: "schedule", file: target })}
+                      onReprocess={reprocess}
                       onDownloadCover={downloadCover}
                       onDelete={(file) => setDialog({ type: "delete", file })}
                     />
@@ -213,6 +225,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
       <ListPagination className="mt-2" page={page} totalPages={totalPages} onChange={setPage} disabled={loading} />
       {dialog?.type === "order" && <PageOrderDialog upload={dialog.file} onClose={closeDialog} onSaved={closeAndRefresh} />}
       {dialog?.type === "share" && <ShareDialog issue={dialog.file} onClose={closeDialog} />}
+      {dialog?.type === "schedule" && <ScheduleDialog file={dialog.file} onClose={closeDialog} onSaved={closeAndRefresh} />}
       {dialog?.type === "delete" && <DeleteFileDialog upload={dialog.file} onClose={closeDialog} onDeleted={closeAndRefresh} />}
     </div>
   );

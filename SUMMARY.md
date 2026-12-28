@@ -53,10 +53,10 @@ Google Drive ──(ตี 1)──> Worker (Cloud Run Job) ──> R2 (WebP, pr
 
 ## Flow ที่ 3: การจัดการใน Admin Dashboard (`/admin`)
 
-- `GET /api/admin/jobs` ดูผลการรัน worker
+- แท็บ **สถานะ Flow** (`/admin/jobs`) ดูผลการรัน worker 20 รอบล่าสุด จาก `GET /api/admin/jobs`
 - `GET /api/admin/issues?month=` ดูรายการฉบับในเดือนนั้น
-- `PATCH /api/admin/issues/:id` ถอนหรือเผยแพร่ใหม่ (`unpublished` / `ready`) และเลื่อนเวลา `publishAt` ทุกครั้งบันทึกลง audit log
-- `POST /api/admin/issues/:id/reprocess` ประมวลผลใหม่ ถ้าฉบับนั้นมาจากการอัปโหลดจะใช้ไฟล์ชุดเดิมใน R2
+- `PATCH /api/admin/issues/:id` ถอนหรือเผยแพร่ใหม่ (`unpublished` / `ready`) และเลื่อนเวลา `publishAt` ทุกครั้งบันทึกลง audit log (เมนู ⋮ ของไฟล์)
+- `POST /api/admin/issues/:id/reprocess` ประมวลผลใหม่ ถ้าฉบับนั้นมาจากการอัปโหลดจะใช้ไฟล์ชุดเดิมใน R2 และเริ่มทันที ถ้ามาจาก Drive จะทำในรอบดึงไฟล์ถัดไป (เมนู ⋮ ของไฟล์)
 
 ## Flow ที่ 4: ผู้อ่าน (ผ่านเว็บแม่)
 

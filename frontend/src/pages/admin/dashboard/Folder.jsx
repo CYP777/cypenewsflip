@@ -26,7 +26,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ListPagination } from "@/components/admin/ListPagination";
-import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, ShareDialog } from "./FileActions";
+import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, FileNotes, ScheduleDialog, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
 import { useFileActions } from "./useFileActions";
 
@@ -472,9 +472,10 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
   const [data, setData] = useState(null); // { items, total }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const { busy, move, restore: restoreFile, restrict: restrictFile, download, downloadCover, downloadingId } = useFileActions(onChanged);
+  const { busy, move, restore: restoreFile, restrict: restrictFile, reprocess, download, downloadCover, downloadingId } = useFileActions(onChanged);
   const [deleting, setDeleting] = useState(null); // ไฟล์ที่กำลังยืนยันการลบ
   const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
+  const [scheduling, setScheduling] = useState(null); // ไฟล์ที่กำลังตั้งเวลาเผยแพร่
   const [sharing, setSharing] = useState(null); // ไฟล์ที่กำลังแชร์
 
   useEffect(() => {
@@ -546,12 +547,13 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                 <div className="min-w-0 flex-1">
                   <CardTitle className="truncate" title={issueLabel(u)}><CardLink upload={u} /></CardTitle>
                   <CardDescription>{formatDateTime(u.createdAt)}</CardDescription>
+                  <FileNotes file={u} />
                   {u.status === "failed" && u.error && (
                     <CardDescription className="line-clamp-2 text-destructive" title={u.error}>{u.error}</CardDescription>
                   )}
                 </div>
                 <div className="relative z-10">
-                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDownloadCover={downloadCover} onDelete={setDeleting} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onSchedule={setScheduling} onReprocess={reprocess} onDownloadCover={downloadCover} onDelete={setDeleting} />
                 </div>
               </div>
             </Card>
@@ -577,6 +579,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                 <CardTitle className="truncate">{trash ? issueLabel(u) : <CardLink upload={u} />}</CardTitle>
                 <CardDescription>สร้างเมื่อ {formatDateTime(u.createdAt)}</CardDescription>
                 <AccessBadge status={u.issueStatus} access={u.access} />
+                {!trash && <FileNotes file={u} />}
                 {u.status === "failed" && u.error && (
                   <CardDescription className="text-destructive">{u.error}</CardDescription>
                 )}
@@ -607,7 +610,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                     <Share2 />แชร์
                   </Button>
                   <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
-                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onDownloadCover={downloadCover} onDelete={setDeleting} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onSchedule={setScheduling} onReprocess={reprocess} onDownloadCover={downloadCover} onDelete={setDeleting} />
                 </CardAction>}
               </CardContent>
             </Card>
@@ -622,6 +625,16 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
           onClose={() => setDeleting(null)}
           onDeleted={() => {
             setDeleting(null);
+            onChanged();
+          }}
+        />
+      )}
+      {scheduling && (
+        <ScheduleDialog
+          file={scheduling}
+          onClose={() => setScheduling(null)}
+          onSaved={() => {
+            setScheduling(null);
             onChanged();
           }}
         />

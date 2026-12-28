@@ -143,6 +143,9 @@ const audit = (req, action, issueId, before, after) =>
     after,
   });
 
+// ไม่มี md5 = รอ worker ประมวลผลใหม่รอบถัดไป
+const reprocessPending = (it) => Boolean(it.sourceFile) && !it.sourceFile.md5;
+
 const toSummary = async (it) => ({
   id: it._id,
   issueDate: it.issueDate,
@@ -155,8 +158,7 @@ const toSummary = async (it) => ({
   pageCount: it.pageCount ?? 0,
   version: it.version ?? 0,
   fileName: it.sourceFile?.name ?? null,
-  // ไม่มี md5 = รอ worker ประมวลผลใหม่รอบถัดไป
-  reprocessPending: Boolean(it.sourceFile) && !it.sourceFile.md5,
+  reprocessPending: reprocessPending(it),
   // มาจากการอัปโหลดในหน้า Admin: ประมวลผลใหม่ได้ทันทีจากไฟล์เดิมใน R2
   fromUpload: Boolean(it.sourceFile?.uploadId),
   lastError: it.lastError ?? null,
@@ -354,6 +356,15 @@ router.patch("/issues/:id", async (req, res, next) => {
     }
     if (!Object.keys(set).length) return res.status(400).json({ error: "nothing_to_update" });
 
+    // worker ใช้เวลาจากงานอัปโหลดเขียนทับฉบับตอนจบ: แก้ที่งานด้วย และรอก่อนถ้ากำลังประมวลผล (เหมือน PATCH /uploads/:id)
+    if (set.publishAt) {
+      const uploadId = (await Issue.findById(id, { "sourceFile.uploadId": 1 }).lean())?.sourceFile?.uploadId;
+      const updated =
+        uploadId && (await Upload.updateOne({ _id: uploadId, status: { $ne: "processing" } }, { $set: { publishAt: set.publishAt } }));
+      if (updated?.matchedCount === 0 && (await Upload.exists({ _id: uploadId })))
+        return res.status(409).json({ error: "upload_in_progress" });
+    }
+
     const before = await Issue.findByIdAndUpdate(id, { $set: set }, { projection: SUMMARY_FIELDS }).lean();
     if (!before) return res.status(404).json({ error: "not_found" });
 
@@ -372,25 +383,29 @@ router.patch("/issues/:id", async (req, res, next) => {
 // POST /api/admin/issues/:id/reprocess
 // ล้าง md5 ของไฟล์ล่าสุด worker รอบถัดไปจะเห็นว่าไฟล์ "เปลี่ยน" แล้วดึงจาก Drive มาแปลงใหม่เป็นเวอร์ชันใหม่
 // ฉบับที่มาจากการอัปโหลดในหน้า Admin ไม่มีไฟล์ใน Drive: ส่งงานอัปโหลดเดิมให้ worker ทำใหม่ทันทีแทน
+// งานอัปโหลดที่ล้มเหลวตั้งแต่ครั้งแรกยังไม่มีฉบับ แต่จอง id ของฉบับไว้แล้ว จึงสั่งใหม่ด้วย id เดียวกันได้
 router.post("/issues/:id/reprocess", async (req, res, next) => {
   try {
     const { id } = req.params;
     if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "invalid_id" });
 
     const current = await Issue.findById(id, SUMMARY_FIELDS).lean();
-    if (!current) return res.status(404).json({ error: "not_found" });
-    if (current.sourceFile?.uploadId) {
+    const uploadId = current
+      ? current.sourceFile?.uploadId
+      : (await Upload.findOne({ issueId: id, deletedAt: null }, { _id: 1 }).lean())?._id;
+    if (!current && !uploadId) return res.status(404).json({ error: "not_found" });
+    if (uploadId) {
       if (await Upload.exists({ issueId: id, status: { $in: ACTIVE_UPLOAD } }))
         return res.status(409).json({ error: "upload_in_progress" });
       const upload = await Upload.findByIdAndUpdate(
-        current.sourceFile.uploadId,
+        uploadId,
         { $set: { status: "queued", error: null, submittedAt: new Date() } },
         { new: true }
       ).lean();
       if (!upload) return res.status(404).json({ error: "upload_not_found" });
       await audit(req, "issue.reprocess_requested", id, null, { uploadId: String(upload._id) });
       const triggered = await runWorker(["upload", String(upload._id)]);
-      return res.json({ ...(await toSummary(current)), upload: uploadSummary(upload), triggered });
+      return res.json({ ...(current && (await toSummary(current))), upload: uploadSummary(upload), triggered });
     }
 
     const before = await Issue.findOneAndUpdate(
@@ -515,6 +530,7 @@ router.get("/uploads", async (req, res, next) => {
           ...(upload ? { ...uploadSummary(upload), own: !row.placed } : driveSummary(issue)),
           ...(row.placed && { folderId: placedIn.get(String(row._id)) ?? null }),
           slug: publicSlug(issue),
+          ...(issue && { publishAt: issue.publishAt, reprocessPending: reprocessPending(issue) }),
           issueStatus: issue?.status ?? null,
           coverThumbUrl: thumb ? await signGet(thumb, SIGNED_URL_TTL) : null,
         };

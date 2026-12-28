@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getIssueCover, getUploadDownload, moveFile, restoreUpload, updateIssue } from "@/api";
+import { getIssueCover, getUploadDownload, moveFile, reprocessIssue, restoreUpload, updateIssue } from "@/api";
 import { toast } from "@/components/ui/toast";
 import { issueLabel } from "@/lib/issue";
 
@@ -41,6 +41,25 @@ export function useFileActions(onChanged) {
       "เปลี่ยนการเข้าถึงไม่สำเร็จ"
     );
 
+  const reprocess = async (file) => {
+    setBusy(true);
+    try {
+      const { upload, triggered } = await reprocessIssue(file.issueId);
+      if (triggered) toast.success("เริ่มประมวลผลใหม่แล้ว", { description: issueLabel(file) });
+      else if (upload)
+        toast.warning("ยังเริ่ม worker ไม่ได้", { description: `${issueLabel(file)} จะประมวลผลในรอบดึงไฟล์ถัดไป` });
+      else
+        toast.success("รอประมวลผลใหม่ในรอบดึงไฟล์ถัดไป", {
+          description: "ถ้าต้องการให้เริ่มทันที กดอัปโหลดไฟล์ > ดึงไฟล์จาก Google Drive ในหน้าแรก",
+        });
+    } catch (err) {
+      toast.error("สั่งประมวลผลใหม่ไม่สำเร็จ", { description: fileErrorText(err) });
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+
   // ครั้งแรกของไฟล์ที่ต้องรวมหน้าอาจใช้เวลาสักครู่
   const runDownload = async (upload, getLink) => {
     setDownloadingId(upload.id);
@@ -57,5 +76,5 @@ export function useFileActions(onChanged) {
   const download = (upload) => runDownload(upload, () => getUploadDownload(upload.id));
   const downloadCover = (upload) => runDownload(upload, () => getIssueCover(upload.issueId));
 
-  return { busy, move, restore, restrict, download, downloadCover, downloadingId };
+  return { busy, move, restore, restrict, reprocess, download, downloadCover, downloadingId };
 }
