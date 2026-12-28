@@ -29,7 +29,7 @@ const ISSUE_CODE = /^[a-z]+-\d+$/;
 // :id ใน /issues/:id
 //   YYYY-MM-DD = หนังสือพิมพ์รายวันของวันนั้น, <หมวด>-<เลขรัน> = เอกสารอื่น (code)
 //   id ของเอกสารยังรับไว้ให้ลิงก์เก่าใช้ได้ (หน้าเว็บเปลี่ยน URL เป็น slug ให้)
-const issueKey = (id) =>
+export const issueKey = (id) =>
   ISO_DATE.test(id)
     ? { issueDate: id, daily: true }
     : ISSUE_CODE.test(id)
