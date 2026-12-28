@@ -22,7 +22,7 @@ export async function loadSourcePreview(uploadId, sources) {
   let destroyed = false;
   const destroy = () => {
     destroyed = true;
-    docs.forEach((d) => d.destroy());
+    docs.forEach((d) => d.loadingTask.destroy());
     urls.forEach((u) => URL.revokeObjectURL(u));
   };
 

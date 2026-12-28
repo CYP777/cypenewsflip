@@ -70,7 +70,11 @@ export const listAdminIssues = (month) => get(`/api/admin/issues?month=${month}`
 export const updateIssue = (id, changes) => request(`/api/admin/issues/${id}`, { method: "PATCH", body: changes });
 // สั่ง worker ดึงไฟล์จาก Google Drive ทันที -> { triggered }
 export const runIngest = () => request("/api/admin/ingest", { method: "POST", body: {} });
-export const reprocessIssue =(id) => request(`/api/admin/issues/${id}/reprocess`, { method: "POST", body: {} });
+// ฉบับจากการอัปโหลดเริ่มทำทันที -> { upload, triggered } ฉบับจาก Drive รอรอบดึงไฟล์ถัดไป (ไม่มี upload)
+export const reprocessIssue = (id) => request(`/api/admin/issues/${id}/reprocess`, { method: "POST", body: {} });
+// แทนที่ไฟล์ของเอกสารเดิม (files เหมือน mergeUpload) -> { upload, triggered }
+export const replaceIssueFiles = (id, files) =>
+  request(`/api/admin/issues/${encodeURIComponent(id)}/replace`, { method: "POST", body: { files } });
 // งานอัปโหลดของผู้ใช้คนนี้ทีละหน้า -> { items, total, page, limit }
 // folder: id ของโฟลเดอร์ | "root" (นอกโฟลเดอร์) | undefined (ทั้งหมด)
 // sort: "newest" | "oldest" | "name" | "name-desc"

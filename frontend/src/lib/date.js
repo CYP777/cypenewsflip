@@ -29,3 +29,9 @@ export const addMonths = (isoMonth, delta) => {
 
 export const formatDateTime = (iso) =>
   new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+// เวลา ISO -> ค่าของ <input type="datetime-local"> ตามเวลาท้องถิ่น
+export const toLocalInput = (iso) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};

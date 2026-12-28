@@ -9,7 +9,9 @@
     "r2:cors": "node --env-file=.env scripts/r2-cors.js",
     "test:page-crypto": "node src/tests/pageCrypto.test.js",
     "test:cover": "node src/tests/cover.test.js",
+    "test:watermark": "node src/tests/watermark.test.js",
     "test:issue-password": "node src/tests/issuePassword.test.js",
+    "reveal:watermark": "node --env-file=.env scripts/reveal-watermark.js",
     "seed:categories": "node --env-file=.env scripts/seed-categories.js",
     "migrate:document-ids": "node --env-file=.env scripts/migrate-document-ids.js"
   },

@@ -16,6 +16,7 @@ const CreateFlip = lazy(() => import("./pages/admin/flipbook/CreateFlip.jsx"));
 const EditFlip = lazy(() => import("./pages/admin/flipbook/EditFlip.jsx"));
 const Home = lazy(() => import("./pages/admin/dashboard/Home.jsx"));
 const Folder = lazy(() => import("./pages/admin/dashboard/Folder.jsx"));
+const Jobs = lazy(() => import("./pages/admin/dashboard/Jobs.jsx"));
 const UserProfile = lazy(() => import("./pages/admin/profile/Profile.jsx"));
 const Categories = lazy(() => import("./pages/admin/categories/Categories.jsx"));
 const MemberManagement = lazy(() => import("./pages/admin/memberManagement/MemberManagement.jsx"));
@@ -31,6 +32,7 @@ export default function App() {
           <Route path="admin" element={<AdminLayout />}>
             <Route index element={<Home />} />
             <Route path="folder" element={<Folder />} />
+            <Route path="jobs" element={<Jobs />} />
           </Route>
           <Route path="admin/profile" element={<UserProfile />} />
           <Route path="admin/membermanagement" element={<MemberManagement />} />

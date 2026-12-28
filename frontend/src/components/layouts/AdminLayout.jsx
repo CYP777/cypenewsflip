@@ -15,6 +15,7 @@ import {
 const TABS = [
   { id: "home", label: "หน้าแรก", path: "/admin" },
   { id: "folder", label: "โฟลเดอร์งาน", path: "/admin/folder" },
+  { id: "jobs", label: "สถานะ Flow", path: "/admin/jobs" },
 ];
 
 const ADMIN_SETTINGS = [
