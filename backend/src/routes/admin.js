@@ -1,5 +1,6 @@
 import { Router } from "express";
 import crypto from "node:crypto";
+import path from "node:path/posix";
 import { pipeline } from "node:stream/promises";
 import mongoose from "mongoose";
 import sharp from "sharp";
@@ -145,6 +146,8 @@ const audit = (req, action, issueId, before, after) =>
 
 // ไม่มี md5 = รอ worker ประมวลผลใหม่รอบถัดไป
 const reprocessPending = (it) => Boolean(it.sourceFile) && !it.sourceFile.md5;
+// งานอัปโหลดของฉบับนี้ที่รอหรือกำลังประมวลผล รวมไฟล์ที่กำลังจะแทนที่ฉบับจาก Drive ซึ่งฉบับยังไม่อ้างถึง
+const activeUpload = (issueId) => ({ issueId, status: { $in: ACTIVE_UPLOAD }, deletedAt: null });
 
 const toSummary = async (it) => ({
   id: it._id,
@@ -304,12 +307,14 @@ router.get("/recent", async (req, res, next) => {
     const byId = new Map(uploads.map((u) => [String(u._id), u]));
     const folders = await Folder.find({ createdBy: req.member.id, issueIds: { $in: list.map((it) => it._id) } }).lean();
     const placedIn = new Map(folders.flatMap((f) => f.issueIds.map((id) => [String(id), f._id])));
+    const active = new Set((await Upload.distinct("issueId", activeUpload({ $in: list.map((it) => it._id) }))).map(String));
     const items = await Promise.all(
       list.map(async (it) => {
         const upload = byId.get(String(it.sourceFile?.uploadId));
         const own = Boolean(upload) && isOwn(req, upload);
         return {
           ...(await toSummary(it)),
+          reprocessPending: reprocessPending(it) || active.has(String(it._id)),
           slug: publicSlug(it),
           upload: upload ? { ...uploadSummary(upload), own } : null,
           folderId: (own ? upload.folderId : placedIn.get(String(it._id))) ?? null, // โฟลเดอร์ของผู้ใช้คนนี้
@@ -363,6 +368,8 @@ router.patch("/issues/:id", async (req, res, next) => {
         uploadId && (await Upload.updateOne({ _id: uploadId, status: { $ne: "processing" } }, { $set: { publishAt: set.publishAt } }));
       if (updated?.matchedCount === 0 && (await Upload.exists({ _id: uploadId })))
         return res.status(409).json({ error: "upload_in_progress" });
+      // ฉบับจาก Drive ที่กำลังถูกแทนที่: งานคัดลอกเวลาไปแล้ว
+      if (!uploadId && (await Upload.exists(activeUpload(id)))) return res.status(409).json({ error: "upload_in_progress" });
     }
 
     const before = await Issue.findByIdAndUpdate(id, { $set: set }, { projection: SUMMARY_FIELDS }).lean();
@@ -521,6 +528,7 @@ router.get("/uploads", async (req, res, next) => {
     ).lean();
     const issueById = new Map(issues.map((it) => [String(it._id), it]));
     const uploadById = new Map(uploads.map((u) => [String(u._id), u]));
+    const active = new Set(uploads.filter((u) => ACTIVE_UPLOAD.includes(u.status)).map((u) => String(u.issueId)));
     const items = await Promise.all(
       rows.map(async (row) => {
         const upload = uploadById.get(String(row.placed ? issueById.get(String(row._id))?.sourceFile?.uploadId : row._id));
@@ -530,7 +538,7 @@ router.get("/uploads", async (req, res, next) => {
           ...(upload ? { ...uploadSummary(upload), own: !row.placed } : driveSummary(issue)),
           ...(row.placed && { folderId: placedIn.get(String(row._id)) ?? null }),
           slug: publicSlug(issue),
-          ...(issue && { publishAt: issue.publishAt, reprocessPending: reprocessPending(issue) }),
+          ...(issue && { publishAt: issue.publishAt, reprocessPending: reprocessPending(issue) || active.has(String(issue._id)) }),
           issueStatus: issue?.status ?? null,
           coverThumbUrl: thumb ? await signGet(thumb, SIGNED_URL_TTL) : null,
         };
@@ -613,14 +621,14 @@ router.get("/uploads/:id", async (req, res, next) => {
 });
 
 // PDF รวมทุกหน้าของงานอัปโหลดตามลำดับหน้าปัจจุบัน -> key ใน R2, null = ยังทำไม่ได้
-// รวมครั้งแรกครั้งเดียวแล้วเก็บไว้: ไฟล์ของงานไม่เปลี่ยน ลำดับหน้าใหม่ได้ key ใหม่
+// รวมครั้งแรกครั้งเดียวแล้วเก็บไว้ข้างไฟล์ต้นฉบับ: ไฟล์ที่แทนที่อยู่คนละโฟลเดอร์ และลำดับหน้าใหม่ได้ key ใหม่
 async function mergedPdfKey(upload) {
   const { files, pageOrder } = upload;
   const reordered = pageOrder?.some((no, i) => no !== i + 1);
   if (files.length === 1 && files[0].type === "application/pdf" && !reordered) return files[0].key;
 
   const orderHash = crypto.createHash("md5").update(reordered ? pageOrder.join() : "").digest("hex");
-  const key = `uploads/${upload._id}/merged-${orderHash}.pdf`;
+  const key = `${path.dirname(files[0].key)}/merged-${orderHash}.pdf`;
   if ((await objectSize(key)) !== null) return key;
 
   const loader = (k) => async () => (await getObjectStream(k)).body.transformToByteArray();
@@ -630,6 +638,7 @@ async function mergedPdfKey(upload) {
   } catch (e) {
     // PDF ที่ล็อกสิทธิ์ไว้หรือโครงสร้างไม่ปกติ: ใช้ภาพที่ worker แปลงไว้แทน
     console.warn(`merge upload ${upload._id}: ${e.message}`);
+    if (upload.status !== "done") return null; // ภาพที่มีอาจเป็นของไฟล์ชุดก่อนที่ถูกแทนที่
     const issue = await Issue.findOne({ _id: upload.issueId, "sourceFile.uploadId": upload._id }, { pages: 1, encKey: 1 }).lean();
     if (!issue?.pages?.length) return null;
     pdf = await mergeImages(
@@ -752,7 +761,8 @@ router.patch("/uploads/:id", async (req, res, next) => {
     };
     if (!before) {
       if (editing && (await Upload.exists(target))) return res.status(409).json({ error: "upload_in_progress" });
-      // worker ไม่เขียนทับค่าพวกนี้ของฉบับจาก Drive จึงแก้ได้ตลอด
+      // worker ไม่เขียนทับค่าพวกนี้ของฉบับจาก Drive จึงแก้ได้ตลอด ยกเว้นตอนกำลังแทนที่ด้วยไฟล์ที่อัปโหลด
+      if (editing && (await Upload.exists(activeUpload(id)))) return res.status(409).json({ error: "upload_in_progress" });
       const issue =
         folderId === undefined
           ? await Issue.findOneAndUpdate(driveIssue(req), { $set: set }, { returnDocument: "before" }).lean()
@@ -915,6 +925,41 @@ const validFile = (f) =>
   f.size <= MAX_TOTAL_SIZE &&
   Boolean(FILE_TYPES[f.type]?.test(f.name));
 
+// ตรวจรายการไฟล์ที่จะรวม: เป็นไฟล์พักของผู้ใช้คนนี้ ไม่เกินเพดาน และขึ้น R2 ครบตามขนาดที่บอกไว้
+// คืน { error, file? } หรือ null = ใช้ได้
+async function stagedFilesError(req, files) {
+  if (!Array.isArray(files) || files.length === 0) return { error: "no_files" };
+  if (files.length > MAX_FILES) return { error: "too_many_files" };
+  const prefix = stagingPrefix(req);
+  const keys = new Set();
+  let total = 0;
+  for (const f of files) {
+    const ownKey =
+      typeof f?.key === "string" &&
+      f.key.startsWith(prefix) &&
+      STAGING_KEY.test(f.key.slice(prefix.length)) &&
+      f.key.endsWith(`.${EXT[f.type]}`);
+    if (!validFile(f) || !ownKey || keys.has(f.key)) return { error: "invalid_file", file: f?.name ?? null };
+    keys.add(f.key);
+    total += f.size;
+  }
+  if (total > MAX_TOTAL_SIZE) return { error: "too_large" };
+  for (const f of files) if ((await objectSize(f.key)) !== f.size) return { error: "file_missing", file: f.name };
+  return null;
+}
+
+// ย้ายสำเนาออกจาก staging ไปเป็นต้นฉบับถาวรใต้ dir (staging ลบทิ้งด้วย lifecycle rule ได้
+// โดยไม่กระทบ "ประมวลผลใหม่") key เรียงตามลำดับหน้า -> ค่าของ Upload.files
+async function keepStagedFiles(files, dir) {
+  const kept = [];
+  for (const [i, f] of files.entries()) {
+    const key = `${dir}/${String(i + 1).padStart(2, "0")}.${EXT[f.type]}`;
+    await copyObject(f.key, key);
+    kept.push({ key, name: f.name, size: f.size, type: f.type });
+  }
+  return kept;
+}
+
 // POST /api/admin/upload-files  { name, size, type } -> { key, putUrl }
 router.post("/upload-files", async (req, res, next) => {
   try {
@@ -951,35 +996,13 @@ router.post("/uploads", async (req, res, next) => {
         return res.status(400).json({ error: "invalid_publish_at" });
     }
 
-    if (!Array.isArray(files) || files.length === 0) return res.status(400).json({ error: "no_files" });
-    if (files.length > MAX_FILES) return res.status(400).json({ error: "too_many_files" });
-    const prefix = stagingPrefix(req);
-    const keys = new Set();
-    let total = 0;
-    for (const f of files) {
-      const ownKey =
-        typeof f?.key === "string" &&
-        f.key.startsWith(prefix) &&
-        STAGING_KEY.test(f.key.slice(prefix.length)) &&
-        f.key.endsWith(`.${EXT[f.type]}`);
-      if (!validFile(f) || !ownKey || keys.has(f.key))
-        return res.status(400).json({ error: "invalid_file", file: f?.name ?? null });
-      keys.add(f.key);
-      total += f.size;
-    }
-    if (total > MAX_TOTAL_SIZE) return res.status(400).json({ error: "too_large" });
+    const invalid = await stagedFilesError(req, files);
+    if (invalid) return res.status(400).json(invalid);
 
     // ชื่อเรื่อง: ที่ส่งมา หรือชื่อไฟล์แรก (ตัดนามสกุล)
     const sentTitle = typeof req.body?.issueTitle === "string" ? req.body.issueTitle.trim() : "";
     const issueTitle = (sentTitle || files[0].name.replace(/\.[^.]+$/, "").trim() || files[0].name).slice(0, 200);
 
-    // ไฟล์ต้องขึ้น R2 ครบและขนาดตรงกับที่บอกไว้
-    for (const f of files) {
-      if ((await objectSize(f.key)) !== f.size) return res.status(400).json({ error: "file_missing", file: f.name });
-    }
-
-    // ย้ายสำเนาออกจาก staging ไปเป็นต้นฉบับถาวรของงานนี้ (staging ลบทิ้งด้วย lifecycle rule ได้
-    // โดยไม่กระทบ "ประมวลผลใหม่") key เรียงตามลำดับหน้า
     const upload = new Upload({
       issueId: new mongoose.Types.ObjectId(),
       issueDate,
@@ -994,11 +1017,7 @@ router.post("/uploads", async (req, res, next) => {
       submittedAt: new Date(),
       createdBy: req.member.id,
     });
-    for (const [i, f] of files.entries()) {
-      const key = `uploads/${upload._id}/${String(i + 1).padStart(2, "0")}.${EXT[f.type]}`;
-      await copyObject(f.key, key);
-      upload.files.push({ key, name: f.name, size: f.size, type: f.type });
-    }
+    upload.files = await keepStagedFiles(files, `uploads/${upload._id}`);
     await upload.save();
 
     await audit(req, "issue.upload_submitted", upload.issueId, null, {
@@ -1008,6 +1027,76 @@ router.post("/uploads", async (req, res, next) => {
     });
     const triggered = await runWorker(["upload", String(upload._id)]);
     res.status(201).json({ ...uploadSummary(upload.toObject()), triggered });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/admin/issues/:id/replace  { files: [{ key, name, size, type }] } -> { upload, triggered }
+// แทนที่ไฟล์ของฉบับโดยคงลิงก์ ชื่อ และการตั้งค่าเดิม (ทุกคนในหน้า Admin ทำได้เหมือนการแก้ไข)
+// worker ทำเป็นเวอร์ชันใหม่ ระหว่างนั้นหรือถ้าไม่สำเร็จ ผู้อ่านยังเปิดเวอร์ชันเดิมได้
+// ลำดับหน้าที่จัดไว้เป็นของไฟล์เดิม จึงเริ่มจากลำดับตามไฟล์ใหม่
+// ฉบับจาก Drive ได้งานอัปโหลดของผู้ใช้คนนี้: หลังจากนั้นไฟล์ใน Drive จะใช้แทนเฉพาะเมื่อแก้ไขหลังการแทนที่นี้
+router.post("/issues/:id/replace", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ error: "invalid_id" });
+    const { files } = req.body ?? {};
+    const issue = await Issue.findById(id).lean();
+    const fromUpload = issue?.sourceFile?.uploadId;
+    // ไม่มี uploadId = ฉบับจาก Drive (อาจมีงานแทนที่ครั้งก่อนที่ล้มเหลว ให้ใช้งานเดิม) หรืองานที่ล้มเหลวตั้งแต่ครั้งแรก
+    const current = await Upload.findOne({ ...(fromUpload ? { _id: fromUpload } : { issueId: id }), deletedAt: null })
+      .sort({ createdAt: -1 })
+      .lean();
+    if (!current && (!issue || fromUpload)) return res.status(404).json({ error: "not_found" });
+    if (await Upload.exists(activeUpload(id))) return res.status(409).json({ error: "upload_in_progress" });
+
+    const invalid = await stagedFilesError(req, files);
+    if (invalid) return res.status(400).json(invalid);
+
+    // แต่ละครั้งอยู่คนละโฟลเดอร์ ไฟล์ชุดเดิมไม่ถูกเขียนทับ
+    const uploadId = current?._id ?? new mongoose.Types.ObjectId();
+    const set = {
+      files: await keepStagedFiles(files, `uploads/${uploadId}/${crypto.randomUUID()}`),
+      status: "queued",
+      error: null,
+      submittedAt: new Date(),
+      // worker เขียนค่าของงานทับฉบับตอนจบ จึงต้องเริ่มจากค่าล่าสุดของฉบับ
+      ...(issue &&
+        !fromUpload && {
+          issueDate: issue.issueDate,
+          issueTitle: issue.issueTitle,
+          category: issue.category,
+          publishAt: issue.publishAt,
+          settingsOverride: issue.settingsOverride,
+          editor: issue.editor,
+          passwordHash: issue.passwordHash ?? null,
+        }),
+    };
+    let upload;
+    if (current) {
+      upload = await Upload.findOneAndUpdate(
+        { _id: uploadId, deletedAt: null, status: { $nin: ACTIVE_UPLOAD } },
+        { $set: set, $unset: { pageOrder: "" } },
+        { returnDocument: "after" }
+      ).lean();
+      if (!upload) return res.status(409).json({ error: "upload_in_progress" });
+    } else {
+      const folder = await Folder.findOne({ createdBy: req.member.id, issueIds: id }, { _id: 1 }).lean();
+      upload = (
+        await Upload.create({ _id: uploadId, issueId: id, ...set, createdBy: req.member.id, folderId: folder?._id ?? null })
+      ).toObject();
+    }
+
+    await audit(
+      req,
+      "issue.replace_requested",
+      id,
+      { version: issue?.version ?? null, files: current?.files.map((f) => f.name) ?? [issue.sourceFile?.name ?? null] },
+      { uploadId: String(uploadId), files: files.map((f) => f.name) }
+    );
+    const triggered = await runWorker(["upload", String(uploadId)]);
+    res.json({ upload: uploadSummary(upload), triggered });
   } catch (e) {
     next(e);
   }

@@ -15,6 +15,7 @@ import { issueLabel } from "@/lib/issue";
 import { GoogleDrive } from "@dev.icons/react";
 import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, FileNotes, ScheduleDialog, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
+import ReplaceDialog from "./ReplaceDialog";
 import { useFileActions } from "./useFileActions";
 import { useIngest } from "./useIngest";
 
@@ -87,7 +88,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const { busy, move, restrict, reprocess, download, downloadCover, downloadingId } = useFileActions(onChanged);
-  const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "schedule" | "delete", file }
+  const [dialog, setDialog] = useState(null); // { type: "order" | "share" | "schedule" | "replace" | "delete", file }
   const closeDialog = () => setDialog(null);
   const closeAndRefresh = () => {
     setDialog(null);
@@ -210,6 +211,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
                       onMove={move}
                       onRestrict={restrict}
                       onSchedule={(target) => setDialog({ type: "schedule", file: target })}
+                      onReplace={(target) => setDialog({ type: "replace", file: target })}
                       onReprocess={reprocess}
                       onDownloadCover={downloadCover}
                       onDelete={(file) => setDialog({ type: "delete", file })}
@@ -226,6 +228,7 @@ function RecentList({ source, emptyMessage, folders, refreshKey, onChanged }) {
       {dialog?.type === "order" && <PageOrderDialog upload={dialog.file} onClose={closeDialog} onSaved={closeAndRefresh} />}
       {dialog?.type === "share" && <ShareDialog issue={dialog.file} onClose={closeDialog} />}
       {dialog?.type === "schedule" && <ScheduleDialog file={dialog.file} onClose={closeDialog} onSaved={closeAndRefresh} />}
+      {dialog?.type === "replace" && <ReplaceDialog file={dialog.file} onClose={closeDialog} onSaved={closeAndRefresh} />}
       {dialog?.type === "delete" && <DeleteFileDialog upload={dialog.file} onClose={closeDialog} onDeleted={closeAndRefresh} />}
     </div>
   );

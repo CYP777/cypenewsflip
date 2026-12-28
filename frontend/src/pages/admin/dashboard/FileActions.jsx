@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
-import { ArrowDownToLine, CalendarClock, EllipsisVertical, Folder as FolderIcon, FolderOutput, ImageDown, KeyRound, Lock, RefreshCw, Trash2, UnlockIcon } from "lucide-react";
+import { ArrowDownToLine, CalendarClock, EllipsisVertical, FileUp, Folder as FolderIcon, FolderOutput, ImageDown, KeyRound, Lock, RefreshCw, Trash2, UnlockIcon } from "lucide-react";
 import { deleteUpload, updateIssue } from "@/api";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -156,8 +156,8 @@ export function DeleteFileDialog({ upload, onClose, onDeleted }) {
   );
 }
 
-// เมนู ⋮ ของไฟล์ (ลบได้เฉพาะไฟล์ที่ตัวเองอัปโหลด): จำกัด/เปิดการเข้าถึง ตั้งเวลาเผยแพร่ ประมวลผลใหม่ ดาวน์โหลดปก ลบ ย้ายไปโฟลเดอร์อื่น หรือนำออกจากโฟลเดอร์
-export function FileMenu({ upload, folders = [], disabled, onMove, onRestrict, onSchedule, onReprocess, onDownloadCover, onDelete }) {
+// เมนู ⋮ ของไฟล์ (ลบได้เฉพาะไฟล์ที่ตัวเองอัปโหลด): จำกัด/เปิดการเข้าถึง ตั้งเวลาเผยแพร่ แทนที่ไฟล์ ประมวลผลใหม่ ดาวน์โหลดปก ลบ ย้ายไปโฟลเดอร์อื่น หรือนำออกจากโฟลเดอร์
+export function FileMenu({ upload, folders = [], disabled, onMove, onRestrict, onSchedule, onReprocess, onReplace, onDownloadCover, onDelete }) {
   const restricted = upload.issueStatus === "unpublished";
   const targets = folders.filter((f) => f.id !== upload.folderId);
   return (
@@ -177,6 +177,10 @@ export function FileMenu({ upload, folders = [], disabled, onMove, onRestrict, o
           <DropdownMenuItem disabled={!upload.issueStatus || upload.status === "processing"} onClick={() => onSchedule(upload)}>
             <CalendarClock />
             <span className="truncate">ตั้งเวลาเผยแพร่</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={isPending(upload)} onClick={() => onReplace(upload)}>
+            <FileUp />
+            <span className="truncate">แทนที่ไฟล์</span>
           </DropdownMenuItem>
           <DropdownMenuItem disabled={isPending(upload)} onClick={() => onReprocess(upload)}>
             <RefreshCw />

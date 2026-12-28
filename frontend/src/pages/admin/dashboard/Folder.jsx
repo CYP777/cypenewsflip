@@ -28,6 +28,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { ListPagination } from "@/components/admin/ListPagination";
 import { AccessBadge, CardLink, DeleteFileDialog, DownloadButton, EditLink, FileMenu, FileNotes, ScheduleDialog, ShareDialog } from "./FileActions";
 import PageOrderDialog from "./PageOrderDialog";
+import ReplaceDialog from "./ReplaceDialog";
 import { useFileActions } from "./useFileActions";
 
 const PAGE_SIZE = 10;
@@ -476,6 +477,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
   const [deleting, setDeleting] = useState(null); // ไฟล์ที่กำลังยืนยันการลบ
   const [ordering, setOrdering] = useState(null); // ไฟล์ที่กำลังจัดเรียงหน้า
   const [scheduling, setScheduling] = useState(null); // ไฟล์ที่กำลังตั้งเวลาเผยแพร่
+  const [replacing, setReplacing] = useState(null); // ไฟล์ที่กำลังแทนที่
   const [sharing, setSharing] = useState(null); // ไฟล์ที่กำลังแชร์
 
   useEffect(() => {
@@ -553,7 +555,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                   )}
                 </div>
                 <div className="relative z-10">
-                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onSchedule={setScheduling} onReprocess={reprocess} onDownloadCover={downloadCover} onDelete={setDeleting} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onSchedule={setScheduling} onReplace={setReplacing} onReprocess={reprocess} onDownloadCover={downloadCover} onDelete={setDeleting} />
                 </div>
               </div>
             </Card>
@@ -610,7 +612,7 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
                     <Share2 />แชร์
                   </Button>
                   <Button variant="ghost" disabled><ChartPie />สถิติ</Button>
-                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onSchedule={setScheduling} onReprocess={reprocess} onDownloadCover={downloadCover} onDelete={setDeleting} />
+                  <FileMenu upload={u} folders={folders} disabled={busy} onMove={move} onRestrict={restrictFile} onSchedule={setScheduling} onReplace={setReplacing} onReprocess={reprocess} onDownloadCover={downloadCover} onDelete={setDeleting} />
                 </CardAction>}
               </CardContent>
             </Card>
@@ -625,6 +627,16 @@ function UploadList({ trash = false, folder, folders, view = "list", sort, filte
           onClose={() => setDeleting(null)}
           onDeleted={() => {
             setDeleting(null);
+            onChanged();
+          }}
+        />
+      )}
+      {replacing && (
+        <ReplaceDialog
+          file={replacing}
+          onClose={() => setReplacing(null)}
+          onSaved={() => {
+            setReplacing(null);
             onChanged();
           }}
         />

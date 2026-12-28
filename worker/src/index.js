@@ -272,6 +272,7 @@ async function withWorkDir(name, fn) {
 const EXISTING_FIELDS = {
   version: 1,
   code: 1,
+  daily: 1,
   category: 1,
   issueTitle: 1,
   status: 1,
@@ -356,6 +357,7 @@ async function processUpload(db, upload) {
       return buildIssue(db, {
         issueId,
         issueDate: upload.issueDate,
+        daily: existing?.daily, // ไฟล์ที่แทนที่ฉบับจาก Drive ยังเป็นหนังสือพิมพ์รายวัน ลิงก์จึงไม่เปลี่ยน
         category: upload.category,
         existing,
         work,
