@@ -125,6 +125,45 @@ function pointIn(el, clientX, clientY) {
   return { x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height };
 }
 
+const DRAG_PX = 8; // ลากแนวนอนเกินนี้จึงเริ่มพลิก
+const BACK_CANCEL = 0.1; // ลากเปิดกลับไม่ถึงส่วนนี้ของหน้าแล้วปล่อย = ไม่เปิด
+
+// หน้าเดี่ยว: ลากขวา = เปิดกลับ ลากซ้าย = หน้าถัดไป ไม่ว่าเริ่มจับตรงไหน
+// (page-flip ดูแค่จุดที่จับ ต้องเริ่มจาก 40% ซ้ายของหน้าจึงจะเปิดกลับได้)
+function flipByDragDirection(flip) {
+  const proto = Object.getPrototypeOf(flip);
+  const control = flip.getFlipController();
+  const { getDirectionByPoint } = Object.getPrototypeOf(control);
+  let dragged = 0; // ระยะลากแนวนอนของการลากนี้ (0 = ไม่ได้ลาก)
+  control.getDirectionByPoint = (point) => (dragged ? Number(dragged > 0) : getDirectionByPoint.call(control, point));
+
+  flip.userMove = (pos, isTouch) => {
+    if (!flip.isUserTouch || flip.getOrientation() !== "portrait") return proto.userMove.call(flip, pos, isTouch);
+    const dx = pos.x - flip.mousePosition.x;
+    const folding = control.getCalculation() !== null && dragged !== 0;
+    if (!folding && Math.abs(dx) < DRAG_PX) {
+      if (Math.abs(pos.y - flip.mousePosition.y) > DRAG_PX) flip.isUserMove = true; // ลากแนวตั้ง ไม่ใช่การแตะ
+      return;
+    }
+    dragged = folding ? Math.sign(dragged) * Math.max(1, Math.abs(dx) * (dx * dragged > 0)) : dx;
+    flip.isUserMove = true;
+    // เปิดกลับ: ขอบกระดาษออกจากซ้ายตามระยะที่ลาก ไม่กระโดดไปที่นิ้ว
+    control.fold(dragged > 0 ? { x: dragged, y: pos.y } : pos);
+  };
+
+  return () => {
+    const back = dragged > 0 ? dragged : null;
+    dragged = 0;
+    const calc = control.getCalculation();
+    const { pageWidth, height } = control.getBoundsRect();
+    if (back === null || calc === null || back >= pageWidth * BACK_CANCEL) return;
+    const y = calc.getCorner() === "bottom" ? height : 0;
+    control.foldStop();
+    control.animateFlippingTo(calc.getPosition(), { x: pageWidth, y }, false);
+    flip.isUserTouch = false;
+  };
+}
+
 const BookContext = createContext(null);
 
 // เลื่อนเล่มเมื่อกระโดดไปหน้าอื่น (ตอนพลิก เล่มเลื่อนตามกระดาษแทน ดู followFlip)
@@ -672,9 +711,11 @@ export default function Flipbook({
     },
     [layout]
   );
-  const delayClickFlip = (flip) => {
+  const setupGestures = (flip) => {
     const { userStop } = Object.getPrototypeOf(flip);
+    const endDrag = flipByDragDirection(flip);
     flip.userStop = (pos, swiped = false) => {
+      endDrag();
       const clicked = flip.isUserTouch && !flip.isUserMove && !swiped;
       if (!clicked || !canZoomRef.current) return userStop.call(flip, pos, swiped);
       userStop.call(flip, pos, true); // จบการกดโดยไม่พลิก
@@ -943,7 +984,7 @@ export default function Flipbook({
                   drawFold={drawFold}
                   flippingTime={1100}
                   mobileScrollSupport={false}
-                  onInit={(e) => delayClickFlip(e.object)}
+                  onInit={(e) => setupGestures(e.object)}
                   onChangeState={(e) => e.data !== "read" && followFlip()}
                   onFlip={(e) => setIndex(toPageIndex(e.data))}
                 >
