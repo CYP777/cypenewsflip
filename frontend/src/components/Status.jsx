@@ -1,9 +1,28 @@
+import { Loader2 } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { isFramed } from "@/lib/embed";
+import { cn } from "@/lib/utils";
 
 export function Loading() {
   return <p className="p-6 text-center text-muted-foreground">กำลังโหลด…</p>;
+}
+
+// ข้อความโหลดกลางจอ มองทะลุเห็นพื้นหลัง: ใช้หน้าตาเดียวกันทุกช่วงของการโหลดใน /embed ข้อความจึงไม่กระโดด
+export function CenteredLoading({ message = "กำลังโหลด…", fontSize, spinner = true, className, style, ...props }) {
+  return (
+    <div
+      role="status"
+      className={cn("absolute inset-0 flex flex-col items-center justify-center gap-3 text-[#171717]", className)}
+      style={style}
+      {...props}
+    >
+      {spinner && <Loader2 className="size-8 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+      <p className="max-w-full px-4 text-center break-words" style={{ fontSize }}>
+        {message}
+      </p>
+    </div>
+  );
 }
 
 // ข้อความ error มาตรฐาน; 401 กำลังถูกส่งไปหน้า login อยู่แล้ว

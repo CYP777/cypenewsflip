@@ -426,6 +426,7 @@ export default function Flipbook({
   design: savedDesign,
   shareUrl,
   transparent = false, // ไม่มีพื้นหลังของตัวเอง ให้เห็นพื้นหลังของเว็บแม่
+  onLoaded, // เรียกเมื่อจอโหลดหาย
   getPage = getIssuePage,
   device,
 }) {
@@ -826,7 +827,7 @@ export default function Flipbook({
     <BookContext value={ctx}>
       <div
         ref={rootRef}
-        className={cn("relative flex h-full gap-1 sm:gap-2 sm:p-1", seeThrough ? "backdrop:bg-transparent" : "bg-background", vertical ? "flex-row" : "flex-col")}
+        className={cn("relative flex h-full gap-1 sm:gap-2 sm:p-1", seeThrough ? "backdrop:bg-transparent [&:has(>[data-loading])>:not([data-loading])]:invisible" : "bg-background", vertical ? "flex-row" : "flex-col")}
       >
         {toolbarFirst && toolbar}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 sm:gap-2">
@@ -915,6 +916,8 @@ export default function Flipbook({
         <LoadingScreen
           key={loadingKey}
           design={design}
+          transparent={seeThrough}
+          onLoaded={onLoaded}
           load={() => fetchImage(pages[index].pageNo, "read")}
           minSeconds={replaying ? Math.max(1.5, design.loading_duration) : design.loading_duration}
         />

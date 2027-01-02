@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 // จึงขอ token ที่เซิร์ฟเวอร์ของเว็บแม่เซ็นเอง (JWT HS256, ดู docs/embed.md) ผ่าน postMessage:
 //   iframe -> แม่  { type: "flipbook:ready" }          เมื่อโหลดเสร็จ
 //   iframe -> แม่  { type: "flipbook:token_expired" }  เมื่อ API ตอบ 401
+//   iframe -> แม่  { type: "flipbook:loaded" }         เมื่อเล่ม (หรือข้อความ error/ช่องรหัสผ่าน) ขึ้นแล้ว
 //   แม่ -> iframe  { type: "flipbook:token", token, shareUrl? }  shareUrl = หน้าอ่านเอกสารนี้ในเว็บแม่ ใช้กับปุ่มแชร์
 // รับเฉพาะข้อความจาก origin ใน VITE_EMBED_ORIGINS (คั่นด้วย ,)
 const ORIGINS = (import.meta.env.VITE_EMBED_ORIGINS ?? "")
@@ -34,6 +35,11 @@ const ownUrl = (url, origin) => (typeof url === "string" && URL.canParse(url) &&
 // ส่งไปทุก origin ที่อนุญาต เบราว์เซอร์จะส่งถึงเฉพาะ origin ที่ตรงกับเว็บแม่จริง
 function notifyParent(type) {
   for (const origin of ORIGINS) window.parent.postMessage({ type }, origin);
+}
+
+// บอกเว็บแม่ว่าพ้นช่วงโหลดแล้ว เว็บแม่ที่แสดงจอโหลดของตัวเองจะได้ซ่อน
+export function notifyLoaded() {
+  if (needsParentToken) notifyParent("flipbook:loaded");
 }
 
 if (needsParentToken) {
