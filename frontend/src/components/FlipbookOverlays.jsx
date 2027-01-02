@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { CenteredLoading } from "@/components/Status";
 import { DEFAULT_DESIGN } from "@/pages/admin/flipbook/design/sections";
 
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
@@ -11,8 +11,9 @@ function readableOn(hex) {
 }
 
 // จอโหลดตอนเปิดเล่ม: หายเมื่อหน้าแรกที่เห็นโหลดเสร็จ และครบเวลาขั้นต่ำ
+// transparent: ไม่มีพื้นของตัวเอง Flipbook ซ่อนเล่มที่อยู่ข้างหลังไว้ระหว่างโหลด (data-loading)
 // load() -> Promise ที่จบเมื่อหน้านั้นโหลดเสร็จหรือล้มเหลว
-export function LoadingScreen({ load, design, minSeconds }) {
+export function LoadingScreen({ load, design, minSeconds, transparent, onLoaded }) {
   const [done, setDone] = useState(false);
   const start = useRef({ load, minSeconds });
 
@@ -26,19 +27,21 @@ export function LoadingScreen({ load, design, minSeconds }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (done) onLoaded?.();
+  }, [done, onLoaded]);
+
   if (done) return null;
   const message = (typeof design.loading_message === "string" && design.loading_message.trim()) || DEFAULT_DESIGN.loading_message;
   return (
-    <div
-      role="status"
-      className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3"
-      style={{ backgroundColor: design.background_color, color: readableOn(design.background_color) }}
-    >
-      {design.loading_animation && <Loader2 className="size-8 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-      <p className="max-w-full px-4 text-center break-words" style={{ fontSize: clamp(design.message_font_size, 10, 48) }}>
-        {message}
-      </p>
-    </div>
+    <CenteredLoading
+      data-loading=""
+      message={message}
+      fontSize={clamp(design.message_font_size, 10, 48)}
+      spinner={design.loading_animation}
+      className="z-30"
+      style={transparent ? undefined : { backgroundColor: design.background_color, color: readableOn(design.background_color) }}
+    />
   );
 }
 

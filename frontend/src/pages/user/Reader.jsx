@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import Flipbook from "@/components/Flipbook";
-import { ErrorMessage, Loading } from "@/components/Status";
+import { CenteredLoading, ErrorMessage, Loading } from "@/components/Status";
 import { getIssuePages } from "@/api";
 import { useFetch } from "@/hooks/use-fetch";
-import { embedShareUrl, needsParentToken, transparentEmbed } from "@/lib/embed";
+import { embedShareUrl, notifyLoaded, needsParentToken, transparentEmbed } from "@/lib/embed";
 import { issueLabel } from "@/lib/issue";
 import PasswordForm from "./PasswordForm";
 
@@ -27,9 +27,13 @@ function Reader({ embed = false }) {
     if (title) document.title = title;
   }, [title]);
 
+  useEffect(() => {
+    if (embed && error) notifyLoaded();
+  }, [embed, error]);
+
   if (error?.message === "password_required") return <PasswordForm key={id} id={id} onUnlocked={() => setUnlocks((n) => n + 1)} />;
   if (error) return <ErrorMessage error={error} notFound="ไม่พบเอกสารนี้" onRetry={retry} />;
-  if (!issue) return <Loading />;
+  if (!issue) return embed ? <CenteredLoading /> : <Loading />;
 
   // ฝังในเว็บอื่น: ผู้อ่านเปิดได้เฉพาะในเว็บนั้น จึงแชร์ลิงก์ของเว็บนั้น (ไม่ได้ส่งมา = ปิดปุ่มแชร์)
   const shareUrl = needsParentToken ? embedShareUrl() : `${location.origin}/issues/${issue.slug}`;
@@ -38,7 +42,7 @@ function Reader({ embed = false }) {
     <main className={embed ? "flex h-dvh flex-col" : "flex min-h-0 flex-1 flex-col sm:px-2 sm:pb-1"}>
       {embed ? <h1 className="sr-only">{title}</h1> : <h1 className="px-2 py-1 text-sm font-semibold sm:text-base">{title}</h1>}
       <div className="min-h-0 flex-1">
-        <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} watermarkMode={issue.watermark} toolbarPosition={issue.toolbarPosition} design={issue.design} shareUrl={shareUrl} transparent={embed && transparentEmbed} />
+        <Flipbook key={issue.id} issueId={issue.id} issueDate={issue.issueDate} pages={issue.pages} viewer={issue.viewer} watermarkMode={issue.watermark} toolbarPosition={issue.toolbarPosition} design={issue.design} shareUrl={shareUrl} transparent={embed && transparentEmbed} onLoaded={embed ? notifyLoaded : undefined} />
       </div>
     </main>
   );

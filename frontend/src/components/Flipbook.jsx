@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import HTMLFlipBook from "react-pageflip";
 import { BookOpen, ChevronLeft, ChevronRight, File, GalleryHorizontal, Maximize, Minimize, Share2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { ContextMenu, LoadingScreen, Notice } from "@/components/FlipbookOverlays";
@@ -10,10 +10,13 @@ import { DEFAULT_DESIGN } from "@/pages/admin/flipbook/design/sections";
 import { getIssuePage } from "@/api";
 import { createFoldPainter } from "@/lib/foldCanvas";
 import { DOUBLE_TAP_MS, useDoubleTap } from "@/hooks/use-double-tap";
+import { usePinch } from "@/hooks/use-pinch";
 import { loadImage, loadPage } from "@/lib/pageCrypto";
 
 // ระดับซูมเทียบกับขนาดพอดีจอ (1 = ไม่ซูม แสดงแบบพลิกหน้า)
 const ZOOM_LEVELS = [1, 1.5, 2, 3, 4];
+const REDRAW_MS = 150; // ระหว่างถ่างนิ้วยืดภาพเดิมไปก่อน หยุดนานเท่านี้แล้วค่อยวาดใหม่ให้คม
+const MAX_CANVAS_PIXELS = 16_000_000; // Safari บน iOS ไม่วาด canvas ที่ใหญ่กว่า 16.7 ล้านพิกเซล
 const DOUBLE_TAP_ZOOM = 2; // ดับเบิลคลิกแล้วขยายเท่านี้ (หรือสูงสุดที่ตั้งไว้ถ้าน้อยกว่า)
 // โหลดภาพล่วงหน้าเฉพาะหน้าที่อยู่ห่างจากหน้าปัจจุบันไม่เกินนี้ (โหมดหน้าคู่เห็นทีละ 2 หน้า)
 const PRELOAD_RANGE = 3;
@@ -55,7 +58,7 @@ function drawWatermark(ctx, w, h, watermark) {
 // ภาพที่ถอดรหัสแล้วเป็นของโดเมนเราเอง ถ้าไม่ทำ สคริปต์หรือส่วนขยายจะเรียก toDataURL ดึงภาพออกไปได้
 // cpu: เก็บ canvas ไว้ฝั่ง CPU สำหรับหน้าที่ lib/foldCanvas.js เอาไปวาดต่อทุกเฟรมตอนพลิก
 function paint(canvas, { page, shield }, w, h, watermark, cpu = false) {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_CANVAS_PIXELS / (w * h)));
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
   canvas.width = Math.round(w * dpr);
@@ -114,6 +117,51 @@ function StatusText({ status }) {
       </p>
     );
   return null;
+}
+
+// ตำแหน่ง clientX/Y เป็นสัดส่วนของ element
+function pointIn(el, clientX, clientY) {
+  const box = el.getBoundingClientRect();
+  return { x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height };
+}
+
+const DRAG_PX = 8; // ลากแนวนอนเกินนี้จึงเริ่มพลิก
+const BACK_CANCEL = 0.1; // ลากเปิดกลับไม่ถึงส่วนนี้ของหน้าแล้วปล่อย = ไม่เปิด
+
+// หน้าเดี่ยว: ลากขวา = เปิดกลับ ลากซ้าย = หน้าถัดไป ไม่ว่าเริ่มจับตรงไหน
+// (page-flip ดูแค่จุดที่จับ ต้องเริ่มจาก 40% ซ้ายของหน้าจึงจะเปิดกลับได้)
+function flipByDragDirection(flip) {
+  const proto = Object.getPrototypeOf(flip);
+  const control = flip.getFlipController();
+  const { getDirectionByPoint } = Object.getPrototypeOf(control);
+  let dragged = 0; // ระยะลากแนวนอนของการลากนี้ (0 = ไม่ได้ลาก)
+  control.getDirectionByPoint = (point) => (dragged ? Number(dragged > 0) : getDirectionByPoint.call(control, point));
+
+  flip.userMove = (pos, isTouch) => {
+    if (!flip.isUserTouch || flip.getOrientation() !== "portrait") return proto.userMove.call(flip, pos, isTouch);
+    const dx = pos.x - flip.mousePosition.x;
+    const folding = control.getCalculation() !== null && dragged !== 0;
+    if (!folding && Math.abs(dx) < DRAG_PX) {
+      if (Math.abs(pos.y - flip.mousePosition.y) > DRAG_PX) flip.isUserMove = true; // ลากแนวตั้ง ไม่ใช่การแตะ
+      return;
+    }
+    dragged = folding ? Math.sign(dragged) * Math.max(1, Math.abs(dx) * (dx * dragged > 0)) : dx;
+    flip.isUserMove = true;
+    // เปิดกลับ: ขอบกระดาษออกจากซ้ายตามระยะที่ลาก ไม่กระโดดไปที่นิ้ว
+    control.fold(dragged > 0 ? { x: dragged, y: pos.y } : pos);
+  };
+
+  return () => {
+    const back = dragged > 0 ? dragged : null;
+    dragged = 0;
+    const calc = control.getCalculation();
+    const { pageWidth, height } = control.getBoundsRect();
+    if (back === null || calc === null || back >= pageWidth * BACK_CANCEL) return;
+    const y = calc.getCorner() === "bottom" ? height : 0;
+    control.foldStop();
+    control.animateFlippingTo(calc.getPosition(), { x: pageWidth, y }, false);
+    flip.isUserTouch = false;
+  };
 }
 
 const BookContext = createContext(null);
@@ -180,35 +228,71 @@ function BookPage({ page, index, ref }) {
 }
 
 // มุมมองซูม: แสดงหน้าเดียวด้วยภาพความละเอียดสูง เลื่อนดูได้
-// focus: จุดที่ดับเบิลคลิก { x, y } เป็นสัดส่วนของหน้า เลื่อนไปให้อยู่กลางจอตอนเปิด (null = มุมบนซ้าย)
-function ZoomView({ page, scale: zoom, focus, onExit }) {
+// focus: จุดของหน้า { x, y } (สัดส่วน) ที่ให้อยู่ตรง at (clientX/Y, ไม่มี = กลางจอ) ตอนเปิด (null = มุมบนซ้าย)
+// pan: { from, to } จุดกลางนิ้วตอนถ่าง ส่วนของหน้าที่อยู่ใต้นิ้วจะตามนิ้วไป (null = ขยายจากกลางจอ)
+function ZoomView({ page, scale: zoom, focus, pan, onExit }) {
   const { fetchImage, watermark, total, miniMap, seeThrough } = useContext(BookContext);
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
-  const { status, img } = usePageImage(fetchImage, page.pageNo, "zoom", true);
-  const focused = useRef(false);
+  // ภาพ read มีอยู่แล้วจากหน้าหนังสือ แสดงไปก่อนจนกว่าภาพ zoom จะมา
+  const { img: readImg } = usePageImage(fetchImage, page.pageNo, "read", true);
+  const { status, img: zoomImg } = usePageImage(fetchImage, page.pageNo, "zoom", true);
+  const img = zoomImg ?? readImg;
+  const placed = useRef(false);
+  const drawnImg = useRef(null);
   const exitTap = useDoubleTap(onExit);
 
-  useEffect(() => {
-    if (!img) return;
+  const sizeAt = useCallback(
+    (zoom) => {
+      const { clientWidth, clientHeight } = containerRef.current;
+      const scale = Math.min(clientWidth / page.width, clientHeight / page.height) * zoom;
+      return [Math.round(page.width * scale), Math.round(page.height * scale)];
+    },
+    [page]
+  );
+
+  useLayoutEffect(() => {
     const container = containerRef.current;
+    const canvas = canvasRef.current;
+    const box = container.getBoundingClientRect();
+    const center = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    const before = canvas.getBoundingClientRect();
+    const [w, h] = sizeAt(zoom);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+    const from = pan?.from ?? center;
+    const point = placed.current
+      ? { x: (from.x - before.left) / before.width, y: (from.y - before.top) / before.height, at: pan?.to }
+      : focus;
+    placed.current = true;
+    if (!point) return;
+    const at = point.at ?? center;
+    const after = canvas.getBoundingClientRect();
+    container.scrollLeft += after.left + point.x * after.width - at.x;
+    container.scrollTop += after.top + point.y * after.height - at.y;
+  }, [zoom, pan, focus, sizeAt]);
+
+  // layout effect: ต้องเลิกดูขนาดทันทีที่ปิดซูม ไม่อย่างนั้น ResizeObserver เรียก draw หลัง canvas ถูกเอาออก
+  useLayoutEffect(() => {
+    if (!img) return;
     const draw = () => {
-      const fit = Math.min(container.clientWidth / page.width, container.clientHeight / page.height);
-      const scale = fit * zoom;
-      paint(canvasRef.current, img, Math.round(page.width * scale), Math.round(page.height * scale), watermark);
+      drawnImg.current = img;
+      paint(canvasRef.current, img, ...sizeAt(zoom), watermark);
     };
-    draw();
-    if (focus && !focused.current) {
-      container.scrollTo({
-        left: focus.x * container.scrollWidth - container.clientWidth / 2,
-        top: focus.y * container.scrollHeight - container.clientHeight / 2,
-      });
-    }
-    focused.current = true;
-    const ro = new ResizeObserver(draw);
-    ro.observe(container);
-    return () => ro.disconnect();
-  }, [img, page, watermark, zoom, focus]);
+    let timer = 0;
+    if (drawnImg.current === img) timer = setTimeout(draw, REDRAW_MS);
+    else draw();
+    let observed = false; // ResizeObserver เรียกครั้งแรกทันทีที่เริ่มดู
+    const ro = new ResizeObserver(() => {
+      if (observed) draw();
+      observed = true;
+    });
+    ro.observe(containerRef.current);
+    return () => {
+      clearTimeout(timer);
+      ro.disconnect();
+    };
+  }, [img, watermark, zoom, sizeAt]);
 
   return (
     <>
@@ -218,10 +302,10 @@ function ZoomView({ page, scale: zoom, focus, onExit }) {
           role="img"
           aria-label={`หน้า ${page.pageNo} จาก ${total} (ขยาย)`}
           draggable={false}
-          className="m-auto shrink-0 touch-manipulation shadow-md"
+          className="m-auto shrink-0 touch-pan-x touch-pan-y shadow-md"
           {...exitTap}
         />
-        <StatusText status={status} />
+        <StatusText status={img ? "ready" : status} />
       </div>
       {miniMap && img && <MiniMap img={img} page={page} zoom={zoom} containerRef={containerRef} atBottom={seeThrough} />}
     </>
@@ -426,6 +510,7 @@ export default function Flipbook({
   design: savedDesign,
   shareUrl,
   transparent = false, // ไม่มีพื้นหลังของตัวเอง ให้เห็นพื้นหลังของเว็บแม่
+  onLoaded, // เรียกเมื่อจอโหลดหาย
   getPage = getIssuePage,
   device,
 }) {
@@ -436,7 +521,8 @@ export default function Flipbook({
   const screen = desktop ? "desktop" : "mobile";
   const remember = design.keep_last_page && !device; // ตัวอย่างในหน้าแก้ไขเริ่มที่หน้าแรกเสมอ
   const [index, setIndex] = useState(() => (remember ? readLastPage(issueId, pages.length) : 0));
-  const [zoomLevel, setZoomLevel] = useState(0);
+  // null = ไม่ซูม, { scale, index, focus, pan } = หน้าที่ซูมอยู่ (ดู ZoomView)
+  const [zoom, setZoom] = useState(null);
   const [layout, setLayout] = useState(() => (device ? (desktop ? "double" : "single") : defaultLayout()));
   const [showThumbs, setShowThumbs] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -449,26 +535,31 @@ export default function Flipbook({
   const [drawFold] = useState(() => createFoldPainter(() => foldRef.current));
   // ลดระดับซูมสูงสุดหรือปิดปุ่มซูมระหว่างที่ซูมอยู่ได้ (หน้าแก้ไข)
   const zoomLevels = design.zoom_button ? ZOOM_LEVELS.filter((z) => z === 1 || z <= design.max_zoom) : [1];
-  const level = Math.min(zoomLevel, zoomLevels.length - 1);
-  const zoomed = level > 0;
-  // หน้าและจุดที่ดับเบิลคลิก { index, x, y } (null = ซูมจากปุ่ม ใช้หน้าปัจจุบัน)
-  const [zoomAt, setZoomAt] = useState(null);
+  const maxZoom = zoomLevels.at(-1);
+  const canZoom = maxZoom > 1;
+  const zoomed = zoom !== null && canZoom;
+  const scale = zoomed ? Math.min(zoom.scale, maxZoom) : 1;
+  const exitZoom = () => setZoom(null);
+  // ปุ่มย่อ/ขยายไประดับถัดไปจากขนาดปัจจุบัน ซึ่งอยู่ระหว่างสองระดับได้ถ้าถ่างนิ้วมา
   const zoomIn = () => {
-    if (!zoomed) setZoomAt(null);
-    setZoomLevel(level + 1);
+    const next = zoomLevels.find((z) => z > scale + 0.01);
+    if (next) setZoom({ index, focus: null, ...(zoomed && zoom), scale: next, pan: null });
+  };
+  const zoomOut = () => {
+    const next = zoomLevels.findLast((z) => z < scale - 0.01) ?? 1;
+    setZoom(next > 1 ? { ...zoom, scale: next, pan: null } : null);
   };
   const pageTap = useDoubleTap((e) => {
     const el = e.target.closest("[data-page-index]");
-    if (zoomed || !el || zoomLevels.length === 1) return;
-    const box = el.getBoundingClientRect();
-    setZoomAt({
+    if (zoomed || !el || !canZoom) return;
+    setZoom({
+      scale: zoomLevels.findLast((z) => z <= DOUBLE_TAP_ZOOM),
       index: Number(el.dataset.pageIndex),
-      x: (e.clientX - box.left) / box.width,
-      y: (e.clientY - box.top) / box.height,
+      focus: pointIn(el, e.clientX, e.clientY),
+      pan: null,
     });
-    setZoomLevel(zoomLevels.findLastIndex((z) => z <= DOUBLE_TAP_ZOOM));
   });
-  const zoomPage = pages[zoomAt?.index ?? index];
+  const zoomPage = pages[zoom?.index ?? index];
   const toolbarHidden = useIdle(rootRef, !design[`always_show_toolbar_${screen}`]);
   const [menu, setMenu] = useState(null); // ตำแหน่งเมนูคลิกขวา
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -609,9 +700,9 @@ export default function Flipbook({
 
   // คลิกหน้ากระดาษ = พลิก: รอให้แน่ใจก่อนว่าไม่ใช่คลิกแรกของดับเบิลคลิก (ลากและปัดพลิกได้ทันทีเหมือนเดิม)
   const clickTimer = useRef(0);
-  const canZoom = useRef(false);
+  const canZoomRef = useRef(false);
   useEffect(() => {
-    canZoom.current = zoomLevels.length > 1;
+    canZoomRef.current = canZoom;
   });
   useEffect(
     () => () => {
@@ -620,11 +711,13 @@ export default function Flipbook({
     },
     [layout]
   );
-  const delayClickFlip = (flip) => {
+  const setupGestures = (flip) => {
     const { userStop } = Object.getPrototypeOf(flip);
+    const endDrag = flipByDragDirection(flip);
     flip.userStop = (pos, swiped = false) => {
+      endDrag();
       const clicked = flip.isUserTouch && !flip.isUserMove && !swiped;
-      if (!clicked || !canZoom.current) return userStop.call(flip, pos, swiped);
+      if (!clicked || !canZoomRef.current) return userStop.call(flip, pos, swiped);
       userStop.call(flip, pos, true); // จบการกดโดยไม่พลิก
       const second = clickTimer.current !== 0;
       clearTimeout(clickTimer.current);
@@ -637,8 +730,34 @@ export default function Flipbook({
     };
   };
 
+  usePinch(stageRef, canZoom, {
+    // นิ้วแรกอาจเริ่มพลิกหน้าไปแล้ว: ยกเลิก และไม่ให้ page-flip เริ่มจับจาก timer ของ touchstart
+    onStart: () => {
+      clearTimeout(clickTimer.current);
+      clickTimer.current = 0;
+      const flip = bookRef.current?.pageFlip();
+      if (!flip) return;
+      flip.getUI().touchPoint = null;
+      if (flip.isUserTouch && flip.isUserMove) flip.getFlipController().stopMove();
+      flip.isUserTouch = false;
+    },
+    onPinch: ({ factor, from, to }) => {
+      if (zoomed) return setZoom({ ...zoom, scale: Math.max(1, Math.min(maxZoom, scale * factor)), pan: { from, to } });
+      if (factor <= 1) return;
+      const el = document.elementFromPoint(from.x, from.y)?.closest("[data-page-index]");
+      setZoom({
+        scale: Math.min(maxZoom, factor),
+        index: el ? Number(el.dataset.pageIndex) : index,
+        focus: { ...(el ? pointIn(el, from.x, from.y) : { x: 0.5, y: 0.5 }), at: to },
+        pan: null,
+      });
+    },
+    // ออกตอนยกนิ้วเท่านั้น: ถ้าเอา canvas ที่นิ้วแตะอยู่ออกกลางคัน touch event จะไม่มาถึงกล่องอีก
+    onEnd: () => zoomed && scale <= 1.02 && exitZoom(),
+  });
+
   const go = useCallback((delta) => {
-    setZoomLevel(0);
+    setZoom(null);
     const flip = bookRef.current?.pageFlip();
     if (!flip) return;
     if (delta > 0) flip.flipNext("bottom");
@@ -647,7 +766,7 @@ export default function Flipbook({
 
   const jumpTo = useCallback(
     (i) => {
-      setZoomLevel(0);
+      setZoom(null);
       const flip = bookRef.current?.pageFlip();
       if (!flip) return;
       flip.turnToPage(i + offset);
@@ -685,7 +804,7 @@ export default function Flipbook({
     if (device) return;
     const mql = window.matchMedia(SINGLE_QUERY);
     const onChange = (e) => {
-      setZoomLevel(0);
+      setZoom(null);
       setLayout(e.matches ? "single" : "double");
     };
     mql.addEventListener("change", onChange);
@@ -697,7 +816,7 @@ export default function Flipbook({
       if (e.target instanceof Element && e.target.closest(OWN_ARROWS)) return;
       if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
-      else if (e.key === "Escape") setZoomLevel(0);
+      else if (e.key === "Escape") setZoom(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -722,16 +841,16 @@ export default function Flipbook({
   const buttonProps = { variant: "outline", size: "icon", style: buttonStyle, className: "hover:opacity-80" };
   const zoomControls = (
     <>
-      <Button {...buttonProps} aria-label="ย่อ" disabled={!zoomed} onClick={() => setZoomLevel(level - 1)}>
+      <Button {...buttonProps} aria-label="ย่อ" disabled={!zoomed} onClick={zoomOut}>
         <ZoomOut />
       </Button>
       <span className="text-center text-sm tabular-nums max-sm:sr-only sm:min-w-12" aria-live="polite">
-        {zoomLevels[level].toFixed(1)}x
+        {scale.toFixed(1)}x
       </span>
       <Button
         {...buttonProps}
         aria-label="ขยาย"
-        disabled={level === zoomLevels.length - 1}
+        disabled={scale >= maxZoom}
         onClick={zoomIn}
       >
         <ZoomIn />
@@ -788,7 +907,7 @@ export default function Flipbook({
         {...buttonProps}
         aria-label={layout === "single" ? "แสดงหน้าคู่" : "แสดงหน้าเดี่ยว"}
         onClick={() => {
-          setZoomLevel(0);
+          setZoom(null);
           setLayout((l) => (l === "single" ? "double" : "single"));
         }}
       >
@@ -826,7 +945,7 @@ export default function Flipbook({
     <BookContext value={ctx}>
       <div
         ref={rootRef}
-        className={cn("relative flex h-full gap-1 sm:gap-2 sm:p-1", seeThrough ? "backdrop:bg-transparent" : "bg-background", vertical ? "flex-row" : "flex-col")}
+        className={cn("relative flex h-full gap-1 sm:gap-2 sm:p-1", seeThrough ? "backdrop:bg-transparent [&:has(>[data-loading])>:not([data-loading])]:invisible" : "bg-background", vertical ? "flex-row" : "flex-col")}
       >
         {toolbarFirst && toolbar}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 sm:gap-2">
@@ -836,7 +955,8 @@ export default function Flipbook({
             className={cn(
               "flipbook relative z-10 flex min-h-0 flex-1 select-none items-center justify-center overflow-x-clip",
               !seeThrough && "bg-muted",
-              zoomed && "overflow-hidden"
+              zoomed && "overflow-hidden",
+              canZoom && "touch-pan-x touch-pan-y"
             )}
             // page-flip พลิกหน้าด้วยเมาส์ทุกปุ่ม: ส่งต่อให้เฉพาะปุ่มซ้าย
             onMouseDownCapture={(e) => e.button !== 0 && e.stopPropagation()}
@@ -864,7 +984,7 @@ export default function Flipbook({
                   drawFold={drawFold}
                   flippingTime={1100}
                   mobileScrollSupport={false}
-                  onInit={(e) => delayClickFlip(e.object)}
+                  onInit={(e) => setupGestures(e.object)}
                   onChangeState={(e) => e.data !== "read" && followFlip()}
                   onFlip={(e) => setIndex(toPageIndex(e.data))}
                 >
@@ -874,7 +994,7 @@ export default function Flipbook({
               <canvas ref={foldRef} className="pointer-events-none absolute left-0 z-10 hidden max-w-none" aria-hidden="true" />
             </div>
             {zoomed && zoomPage && (
-              <ZoomView page={zoomPage} scale={zoomLevels[level]} focus={zoomAt} onExit={() => setZoomLevel(0)} />
+              <ZoomView page={zoomPage} scale={scale} focus={zoom.focus} pan={zoom.pan} onExit={exitZoom} />
             )}
             {zoomed && design.toolbar_zoom && (
               <div
@@ -884,7 +1004,7 @@ export default function Flipbook({
                 style={{ backgroundColor: design.toolbar_color, color: design.font_color }}
               >
                 {zoomControls}
-                <Button {...buttonProps} aria-label="ออกจากการซูม" onClick={() => setZoomLevel(0)}>
+                <Button {...buttonProps} aria-label="ออกจากการซูม" onClick={exitZoom}>
                   <X />
                 </Button>
               </div>
@@ -904,7 +1024,7 @@ export default function Flipbook({
               { label: "หน้าก่อนหน้า", onClick: () => go(-1), disabled: index === 0 },
               { label: "ไปหน้าแรก", onClick: () => jumpTo(0), disabled: index === 0 },
               ...(zoomLevels.length > 1
-                ? [zoomed ? { label: "ออกจากการซูม", onClick: () => setZoomLevel(0) } : { label: "ขยาย", onClick: zoomIn }]
+                ? [zoomed ? { label: "ออกจากการซูม", onClick: exitZoom } : { label: "ขยาย", onClick: zoomIn }]
                 : []),
               ...(design.fullscreen_button && document.fullscreenEnabled
                 ? [{ label: fullscreen ? "ออกจากเต็มจอ" : "เต็มจอ", onClick: toggleFullscreen }]
@@ -915,6 +1035,8 @@ export default function Flipbook({
         <LoadingScreen
           key={loadingKey}
           design={design}
+          transparent={seeThrough}
+          onLoaded={onLoaded}
           load={() => fetchImage(pages[index].pageNo, "read")}
           minSeconds={replaying ? Math.max(1.5, design.loading_duration) : design.loading_duration}
         />
